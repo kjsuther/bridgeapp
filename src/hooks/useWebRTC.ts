@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
-import { cameraConstraints, cameraFailure, rememberCamera, savedCameraId } from '@/lib/cameraDevices';
+import { cameraConstraints, cameraFailure, cameraUnavailable, captureMedia, rememberCamera, savedCameraId } from '@/lib/cameraDevices';
 
 export interface PeerVideo {
   userId: string;
@@ -77,7 +77,10 @@ export function useWebRTC({ tableId, userId, enabled }: UseWebRTCOptions) {
 
   const refreshCameras = useCallback(async () => {
     try {
-      if (!navigator.mediaDevices?.enumerateDevices) return;
+      if (!navigator.mediaDevices?.enumerateDevices) {
+        setCameraError('Camera discovery is unavailable. Open the published site directly in an updated browser using HTTPS.');
+        return;
+      }
       const devices = await navigator.mediaDevices.enumerateDevices();
       setCameras(devices.filter(device => device.kind === 'videoinput'));
     } catch { setCameraError('Could not list cameras. Check browser camera permissions and try refreshing the list.'); }
@@ -108,7 +111,7 @@ export function useWebRTC({ tableId, userId, enabled }: UseWebRTCOptions) {
       return true;
     };
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
+      const stream = await captureMedia({
         video: cameraConstraints(selectedCameraRef.current),
         audio: SPEECH_AUDIO_CONSTRAINTS,
       });
@@ -118,19 +121,48 @@ export function useWebRTC({ tableId, userId, enabled }: UseWebRTCOptions) {
       if (isCancelled()) return new MediaStream();
       setCameraError(cameraFailure(cameraIssue));
       setVideoEnabled(false);
+      // Safari may hide device IDs until capture succeeds, and saved IDs may
+      // change between visits. Retry video independently so a blocked/missing
+      // microphone cannot also prevent camera discovery.
+      const staleSelection = selectedCameraRef.current && cameraUnavailable(cameraIssue);
+      let videoStream: MediaStream | null = null;
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
+        videoStream = await captureMedia({ video: cameraConstraints(staleSelection ? '' : selectedCameraRef.current), audio: false });
+        if (isCancelled()) { videoStream.getTracks().forEach(track => track.stop()); return videoStream; }
+        if (staleSelection) {
+          selectedCameraRef.current = '';
+          setSelectedCameraId('');
+          rememberCamera('');
+        }
+        // Enumerate while video is live; Safari can withhold IDs before this.
+        void refreshCameras();
+      } catch (videoIssue) {
+        if (isCancelled()) return new MediaStream();
+        setCameraError(cameraFailure(videoIssue));
+      }
+      try {
+        const stream = await captureMedia({
           video: false,
           audio: SPEECH_AUDIO_CONSTRAINTS,
         });
+        if (videoStream) {
+          if (isCancelled()) { [...stream.getTracks(), ...videoStream.getTracks()].forEach(track => track.stop()); return videoStream; }
+          stream.getAudioTracks().forEach(track => videoStream!.addTrack(track));
+          accept(videoStream);
+          return videoStream;
+        }
         accept(stream);
         return stream;
       } catch {
+        if (videoStream) {
+          if (accept(videoStream)) setAudioEnabled(false);
+          return videoStream;
+        }
         const stream = new MediaStream();
         if (!accept(stream)) return stream;
         setVideoEnabled(false);
         setAudioEnabled(false);
-        setCameraError('Camera and microphone access denied. Check browser permissions. You can still watch and listen.');
+        // Keep the specific camera failure (blocked, busy, or timed out).
         setStatus('connected');
         return stream;
       }
@@ -157,7 +189,7 @@ export function useWebRTC({ tableId, userId, enabled }: UseWebRTCOptions) {
     let captured: MediaStream | null = null;
     let next: MediaStream | null = null;
     try {
-      captured = await navigator.mediaDevices.getUserMedia({ video: cameraConstraints(deviceId), audio: false });
+      captured = await captureMedia({ video: cameraConstraints(deviceId), audio: false });
       const track = captured.getVideoTracks()[0];
       if (!track) throw new Error('No video track');
       if (request !== cameraRequestRef.current || localStreamRef.current !== previous) {
@@ -493,7 +525,12 @@ export function useWebRTC({ tableId, userId, enabled }: UseWebRTCOptions) {
     void refreshCameras();
     const changed = () => { void refreshCameras(); };
     navigator.mediaDevices?.addEventListener?.('devicechange', changed);
-    return () => navigator.mediaDevices?.removeEventListener?.('devicechange', changed);
+    // Safari does not consistently emit devicechange after permission edits.
+    globalThis.addEventListener?.('focus', changed);
+    return () => {
+      navigator.mediaDevices?.removeEventListener?.('devicechange', changed);
+      globalThis.removeEventListener?.('focus', changed);
+    };
   }, [enabled, refreshCameras]);
 
   useEffect(() => {

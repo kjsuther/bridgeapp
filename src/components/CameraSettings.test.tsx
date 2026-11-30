@@ -18,3 +18,12 @@ it('disables switching controls while busy and provides an accessible camera err
   expect(html).toContain('role="alert"');
   expect(html).toContain('Camera blocked');
 });
+
+it('explains permission-hidden Safari devices and offers capture instead of just enumeration', () => {
+  const html = renderToStaticMarkup(<CameraSettings {...props} cameras={[{ deviceId: '', label: '' }]} cameraError="Camera blocked" cameraReady={false} />);
+  expect(html).toContain('Enable camera and find devices');
+  expect(html).toContain('Safari may hide camera choices');
+  expect(html).toContain('Camera help for Safari on Mac');
+  expect(html).not.toContain('Starting camera access');
+  expect(html).not.toContain('Camera 1');
+});
