@@ -1,3 +1,5 @@
+import { BoardIdentity } from './BoardIdentity';
+import { boardHistory, type BoardHistoryHand } from '@/lib/boardHistory';
 import { AuctionComparison } from './AuctionComparison';
 import { useEffect, useState, useMemo, useCallback } from 'react';
 import type { ReactNode } from 'react';
@@ -19,16 +21,20 @@ interface HistoryProps {
   gameId?: string;
 }
 
-interface CompletedBoard {
+export interface HistoryBoard {
   boardNumber: number;
-  handNumber: number;
-  originalHandId: string;
-  replayHandId: string;
+  originalHandNumber: number | null;
+  replayHandNumber: number | null;
+  completed: boolean;
+  scored: boolean;
+  originalComplete: boolean;
+  originalHandId: string | null;
+  replayHandId: string | null;
   vulnerability: Vulnerability;
-  originalContract: Contract;
-  replayContract: Contract;
-  originalScore: HandScore;
-  replayScore: HandScore;
+  originalContract: Contract | null;
+  replayContract: Contract | null;
+  originalScore: HandScore | null;
+  replayScore: HandScore | null;
   imps: number;
   netPoints: number;
   tableName: string;
@@ -46,7 +52,7 @@ interface TableSummary {
 
 export function History({ onBack, tableId, gameId }: HistoryProps) {
   const { profile } = useAuth();
-  const [selectedBoard, setSelectedBoard] = useState<CompletedBoard | null>(null);
+  const [selectedBoard, setSelectedBoard] = useState<HistoryBoard | null>(null);
   const [selectedTable, setSelectedTable] = useState<string | null>(tableId ?? null);
 
   if (selectedBoard) {
@@ -83,7 +89,7 @@ export function History({ onBack, tableId, gameId }: HistoryProps) {
   );
 }
 
-/** Lobby entry point: shows a list of tables with completed boards. */
+/** Lobby entry point: tables with dealt boards, including those awaiting replay. */
 function TablePicker({
   profileId,
   onSelectTable,
@@ -147,7 +153,7 @@ function TablePicker({
 
       const { data: hands } = await supabase
         .from('hands')
-        .select('id, game_id, hand_number, hand_role, original_hand_id, contract, score, imp_result, phase')
+        .select('id, game_id, board_number, hand_number, hand_role, original_hand_id, contract, score, imp_result, phase')
         .in('game_id', gameIds)
         .order('hand_number', { ascending: true });
 
@@ -158,31 +164,16 @@ function TablePicker({
 
       const byTable: Record<string, TableSummary> = {};
       for (const hand of hands) {
-        if (hand.hand_role !== 'replay' || !hand.original_hand_id || !hand.contract || !hand.score) continue;
-        if (hand.phase !== 'scoring' && hand.phase !== 'finished') continue;
-
-        const origHand = hands.find((h) => h.id === hand.original_hand_id);
-        if (!origHand || !origHand.contract || !origHand.score) continue;
-        if (origHand.phase !== 'scoring' && origHand.phase !== 'finished') continue;
-
         const gameInfo = gameIdToTable[hand.game_id];
         if (!gameInfo) continue;
-
-        const impResult = hand.imp_result as { imps: number; netPoints: number } | null;
-        const imps = impResult?.imps ?? 0;
-
-        if (!byTable[gameInfo.tableId]) {
-          byTable[gameInfo.tableId] = {
-            tableId: gameInfo.tableId,
-            tableName: gameInfo.tableName,
-            boardCount: 0,
-            totalImpsA: 0,
-            totalImpsB: 0,
-          };
-        }
-        byTable[gameInfo.tableId].boardCount += 1;
-        byTable[gameInfo.tableId].totalImpsA += imps;
-        byTable[gameInfo.tableId].totalImpsB -= imps;
+        const summary = byTable[gameInfo.tableId] ?? (byTable[gameInfo.tableId] = {
+          tableId: gameInfo.tableId, tableName: gameInfo.tableName,
+          boardCount: 0, totalImpsA: 0, totalImpsB: 0,
+        });
+        summary.boardCount = new Set(hands.filter(row => gameIdToTable[row.game_id]?.tableId === gameInfo.tableId).map(row => row.board_number)).size;
+        const imps = ['scoring', 'finished'].includes(hand.phase) ? hand.imp_result?.imps ?? 0 : 0;
+        summary.totalImpsA += imps;
+        summary.totalImpsB -= imps;
       }
 
       const tableList = Object.values(byTable).sort((a, b) => b.boardCount - a.boardCount);
@@ -213,7 +204,7 @@ function TablePicker({
           </div>
         ) : tables.length === 0 ? (
           <div className="bg-slate-800/40 rounded-xl border border-slate-700/30 p-12 text-center">
-            <p className="text-slate-400">No completed boards yet. Boards appear here after they've been played twice (original + replay).</p>
+            <p className="text-slate-400">No boards have been dealt yet.</p>
           </div>
         ) : (
           <div className="space-y-3">
@@ -228,7 +219,7 @@ function TablePicker({
                     <Compass className="w-5 h-5 text-emerald-400" />
                     <div>
                       <h3 className="text-white font-medium">{t.tableName}</h3>
-                      <span className="text-xs text-slate-400">{t.boardCount} board{t.boardCount !== 1 ? 's' : ''} completed</span>
+                      <span className="text-xs text-slate-400">{t.boardCount} board{t.boardCount !== 1 ? 's' : ''} dealt</span>
                     </div>
                   </div>
                   <div className="flex items-center gap-4">
@@ -252,7 +243,7 @@ function TablePicker({
   );
 }
 
-/** Shows completed boards for a single table. */
+/** Shows permanent board identities for every deal at a table. */
 function TableHistory({
   tableId,
   gameId,
@@ -262,10 +253,10 @@ function TableHistory({
   gameId?: string;
   onBack: () => void;
 }) {
-  const [boards, setBoards] = useState<CompletedBoard[]>([]);
+  const [boards, setBoards] = useState<HistoryBoard[]>([]);
   const [tableName, setTableName] = useState('');
   const [loading, setLoading] = useState(true);
-  const [selectedBoard, setSelectedBoard] = useState<CompletedBoard | null>(null);
+  const [selectedBoard, setSelectedBoard] = useState<HistoryBoard | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -298,7 +289,7 @@ function TableHistory({
 
       const { data: hands } = await supabase
         .from('hands')
-        .select('id, game_id, hand_number, hand_role, original_hand_id, contract, score, imp_result, vulnerability, phase')
+        .select('id, game_id, board_number, hand_number, hand_role, original_hand_id, contract, score, imp_result, vulnerability, phase')
         .in('game_id', gameIds)
         .order('hand_number', { ascending: true });
 
@@ -307,43 +298,26 @@ function TableHistory({
         return;
       }
 
-      const completedBoards: CompletedBoard[] = [];
-
-      for (const hand of hands) {
-        if (hand.hand_role !== 'replay' || !hand.original_hand_id || !hand.contract || !hand.score) continue;
-        if (hand.phase !== 'scoring' && hand.phase !== 'finished') continue;
-
-        const origHand = hands.find((h) => h.id === hand.original_hand_id);
-        if (!origHand || !origHand.contract || !origHand.score) continue;
-        if (origHand.phase !== 'scoring' && origHand.phase !== 'finished') continue;
-
-        const gameInfo = games.find((g) => g.id === hand.game_id);
-        if (!gameInfo) continue;
-
-        const impResult = hand.imp_result as { imps: number; netPoints: number } | null;
-
-        completedBoards.push({
-          boardNumber: completedBoards.length + 1,
-          handNumber: origHand.hand_number,
-          originalHandId: origHand.id,
-          replayHandId: hand.id,
-          vulnerability: hand.vulnerability as Vulnerability,
-          originalContract: origHand.contract as Contract,
-          replayContract: hand.contract as Contract,
-          originalScore: origHand.score as HandScore,
-          replayScore: hand.score as HandScore,
-          imps: impResult?.imps ?? 0,
-          netPoints: impResult?.netPoints ?? 0,
-          tableName,
-          tableId,
-          createdAt: gameInfo.created_at,
-        });
-      }
-
-      completedBoards.sort((a, b) => b.handNumber - a.handNumber);
-      // Re-assign sequential board numbers after sorting (newest board first)
-      completedBoards.forEach((b, i) => { b.boardNumber = completedBoards.length - i; });
-      setBoards(completedBoards);
+      const entries = boardHistory(hands as BoardHistoryHand[]);
+      setBoards(entries.map(entry => ({
+        boardNumber: entry.boardNumber,
+        originalHandNumber: entry.originalHandNumber,
+        replayHandNumber: entry.replayHandNumber,
+        completed: entry.completed,
+        scored: entry.completed && entry.replay?.imp_result != null,
+        originalComplete: !!entry.original && ['scoring', 'finished'].includes(entry.original.phase),
+        originalHandId: entry.original?.id ?? null,
+        replayHandId: entry.replay?.id ?? null,
+        vulnerability: (entry.replay?.vulnerability ?? entry.original?.vulnerability ?? 'none') as Vulnerability,
+        originalContract: entry.original?.contract ?? null,
+        replayContract: entry.replay?.contract ?? null,
+        originalScore: entry.original?.score ?? null,
+        replayScore: entry.replay?.score ?? null,
+        imps: entry.completed ? entry.replay?.imp_result?.imps ?? 0 : 0,
+        netPoints: entry.completed ? entry.replay?.imp_result?.netPoints ?? 0 : 0,
+        tableName: tableData?.name ?? 'Table', tableId,
+        createdAt: games.find(game => game.id === (entry.original?.game_id ?? entry.replay?.game_id))?.created_at ?? '',
+      })));
       setLoading(false);
     })();
   }, [tableId, gameId, tableName]);
@@ -386,7 +360,7 @@ function TableHistory({
           </div>
         ) : boards.length === 0 ? (
           <div className="bg-slate-800/40 rounded-xl border border-slate-700/30 p-12 text-center">
-            <p className="text-slate-400">No completed boards yet for this table. Boards appear here after they've been played twice (original + replay).</p>
+            <p className="text-slate-400">No boards have been dealt yet for this table.</p>
           </div>
         ) : (
           <>
@@ -394,7 +368,7 @@ function TableHistory({
               <div className="flex items-center gap-2 mb-3">
                 <Scale className="w-4 h-4 text-amber-400" />
                 <h2 className="text-white font-medium text-sm">Running IMP Total</h2>
-                <span className="text-xs text-slate-500 ml-auto">{boards.length} board{boards.length !== 1 ? 's' : ''}</span>
+                <span className="text-xs text-slate-500 ml-auto">{boards.filter(board => board.scored).length} comparisons completed · {boards.length} boards</span>
               </div>
               <div className="flex justify-between text-lg">
                 <span className="text-emerald-300">Team A: <span className="font-bold">{totalImpsA > 0 ? '+' : ''}{totalImpsA}</span></span>
@@ -405,45 +379,7 @@ function TableHistory({
 
             <div className="space-y-3">
               {boards.map((board) => (
-                <button
-                  key={`${board.originalHandId}-${board.replayHandId}`}
-                  onClick={() => setSelectedBoard(board)}
-                  className="w-full text-left bg-slate-800/60 backdrop-blur rounded-xl border border-slate-700/50 p-5 hover:border-emerald-600/50 hover:bg-slate-800/80 transition-all group"
-                >
-                  <div className="flex items-center justify-between mb-3">
-                    <div>
-                      <h3 className="text-white font-medium">Board {board.boardNumber} <span className="text-slate-500 font-normal text-sm">(Hand {board.handNumber})</span></h3>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <span className={`text-lg font-bold ${board.imps > 0 ? 'text-emerald-400' : board.imps < 0 ? 'text-blue-400' : 'text-slate-400'}`}>
-                        {board.imps > 0 ? '+' : ''}{board.imps} IMP
-                      </span>
-                      <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-emerald-400 transition-colors" />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3 text-xs">
-                    <div className={`rounded-lg p-2.5 border ${board.originalScore.made ? 'border-emerald-700/30 bg-emerald-950/20' : 'border-red-800/30 bg-red-950/20'}`}>
-                      <div className="text-slate-500 mb-1">Original</div>
-                      <div className="font-medium">
-                        {contractWithResult(board.originalContract, board.originalScore)}
-                      </div>
-                      <div className="text-slate-400 mt-1">{tricksLine(board.originalScore)}</div>
-                    </div>
-                    <div className={`rounded-lg p-2.5 border ${board.replayScore.made ? 'border-emerald-700/30 bg-emerald-950/20' : 'border-red-800/30 bg-red-950/20'}`}>
-                      <div className="text-slate-500 mb-1">Replay (swapped)</div>
-                      <div className="font-medium">
-                        {contractWithResult(board.replayContract, board.replayScore)}
-                      </div>
-                      <div className="text-slate-400 mt-1">{tricksLine(board.replayScore)}</div>
-                    </div>
-                  </div>
-
-                  <div className="text-xs text-slate-500 mt-2 flex items-center gap-3">
-                    <span>Vul: <span className="text-slate-300">{vulLabel(board.vulnerability)}</span></span>
-                    <span>Net: <span className="text-slate-300">{board.netPoints > 0 ? '+' : ''}{board.netPoints} pts</span></span>
-                  </div>
-                </button>
+                <HistoryBoardCard key={`${board.originalHandId}-${board.replayHandId}`} board={board} onCompare={() => setSelectedBoard(board)} />
               ))}
             </div>
           </>
@@ -453,7 +389,52 @@ function TableHistory({
   );
 }
 
-function BoardComparison({ board, onBack }: { board: CompletedBoard; onBack: () => void }) {
+export function HistoryBoardCard({ board, onCompare }: { board: HistoryBoard; onCompare: () => void }) {
+  return (
+    <button
+      disabled={!board.completed || !board.originalContract || !board.replayContract || !board.originalScore || !board.replayScore}
+      onClick={onCompare}
+      className="w-full text-left bg-slate-800/60 backdrop-blur rounded-xl border border-slate-700/50 p-5 hover:border-emerald-600/50 hover:bg-slate-800/80 transition-all group"
+    >
+      <div className="flex items-center justify-between mb-3">
+        <div>
+          <h3 className="text-white font-medium"><BoardIdentity {...board} /></h3>
+          {!board.completed && <p className="mt-1 text-sm text-amber-300">{!board.originalHandId ? 'Original unavailable' : !board.originalComplete ? 'Original in progress' : board.replayHandId ? 'Replay in progress' : 'Awaiting replay'}</p>}
+        </div>
+        <div className="flex items-center gap-3">
+          <span className={`text-lg font-bold ${board.imps > 0 ? 'text-emerald-400' : board.imps < 0 ? 'text-blue-400' : 'text-slate-400'}`}>
+            {board.scored ? `${board.imps > 0 ? '+' : ''}${board.imps} IMP` : 'Not scored'}
+          </span>
+          <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-emerald-400 transition-colors" />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 text-xs">
+        <div className={`rounded-lg p-2.5 border ${!board.originalScore ? 'border-slate-700/30 bg-slate-900/20' : board.originalScore.made ? 'border-emerald-700/30 bg-emerald-950/20' : 'border-red-800/30 bg-red-950/20'}`}>
+          <div className="text-slate-500 mb-1">Original hand {board.originalHandNumber ?? 'unavailable'}</div>
+          <div className="font-medium">
+            {!board.originalHandId ? 'Original unavailable' : board.originalComplete ? contractWithResult(board.originalContract, board.originalScore) : 'In progress'}
+          </div>
+          <div className="text-slate-400 mt-1">{tricksLine(board.originalScore)}</div>
+        </div>
+        <div className={`rounded-lg p-2.5 border ${!board.replayScore ? 'border-slate-700/30 bg-slate-900/20' : board.replayScore.made ? 'border-emerald-700/30 bg-emerald-950/20' : 'border-red-800/30 bg-red-950/20'}`}>
+          <div className="text-slate-500 mb-1">Replay hand {board.replayHandNumber ?? '—'} (swapped)</div>
+          <div className="font-medium">
+            {board.completed ? contractWithResult(board.replayContract, board.replayScore) : board.replayHandId ? 'In progress' : 'Awaiting replay'}
+          </div>
+          <div className="text-slate-400 mt-1">{tricksLine(board.replayScore)}</div>
+        </div>
+      </div>
+
+      <div className="text-xs text-slate-500 mt-2 flex items-center gap-3">
+        <span>Vul: <span className="text-slate-300">{vulLabel(board.vulnerability)}</span></span>
+        <span>Net: <span className="text-slate-300">{board.scored ? `${board.netPoints > 0 ? '+' : ''}${board.netPoints} pts` : 'Awaiting comparison'}</span></span>
+      </div>
+    </button>
+  );
+}
+
+function BoardComparison({ board, onBack }: { board: HistoryBoard; onBack: () => void }) {
   const [original, setOriginal] = useState<HandDetail | null>(null);
   const [replay, setReplay] = useState<HandDetail | null>(null);
   const [seatNames, setSeatNames] = useState<SeatNames>({ N: 'N', E: 'E', S: 'S', W: 'W' });
@@ -463,8 +444,8 @@ function BoardComparison({ board, onBack }: { board: CompletedBoard; onBack: () 
   useEffect(() => {
     (async () => {
       const [origData, replayData, namesData] = await Promise.all([
-        loadHandDetail(board.originalHandId),
-        loadHandDetail(board.replayHandId),
+        board.originalHandId ? loadHandDetail(board.originalHandId) : Promise.resolve(null),
+        board.replayHandId ? loadHandDetail(board.replayHandId) : Promise.resolve(null),
         loadSeatNames(board.tableId),
       ]);
       setOriginal(origData);
@@ -521,12 +502,12 @@ function BoardComparison({ board, onBack }: { board: CompletedBoard; onBack: () 
           Back to History
         </button>
 
-        <div className="flex items-center justify-between mb-4">
-          <h1 className="text-xl font-bold text-white">Board {board.boardNumber} <span className="text-slate-500 font-normal text-base">(Hand {board.handNumber})</span> Comparison</h1>
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <h1 className="text-xl font-bold text-white"><BoardIdentity {...board} /> — Comparison</h1>
           <div className="flex items-center gap-4">
             <span className="text-xs text-slate-400">Vul: <span className="text-slate-200">{vulLabel(board.vulnerability)}</span></span>
             <span className={`text-lg font-bold ${board.imps > 0 ? 'text-emerald-400' : board.imps < 0 ? 'text-blue-400' : 'text-slate-400'}`}>
-              {board.imps > 0 ? '+' : ''}{board.imps} IMP
+              {board.scored ? `${board.imps > 0 ? '+' : ''}${board.imps} IMP` : 'Not scored'}
             </span>
             <span className="text-sm text-amber-200">Raw point difference (Team A): {board.netPoints > 0 ? '+' : ''}{board.netPoints}</span>
           </div>
@@ -594,7 +575,9 @@ function contractText(c: Contract): string {
   return `${c.level}${strain}${dbl} by ${c.declarer}`;
 }
 
-function contractWithResult(c: Contract, score: HandScore): ReactNode {
+function contractWithResult(c: Contract | null, score: HandScore | null): ReactNode {
+  if (!c) return 'No contract / passed out';
+  if (!score) return contractText(c);
   const dbl = c.doubled === 1 ? 'X' : c.doubled === 2 ? 'XX' : '';
   const strainColor = c.strain === 'H' || c.strain === 'D' ? 'text-red-400' : c.strain === 'NT' ? 'text-amber-400' : 'text-slate-100';
   const resultText = score.made
@@ -611,7 +594,8 @@ function contractWithResult(c: Contract, score: HandScore): ReactNode {
   );
 }
 
-function tricksLine(score: HandScore): string {
+function tricksLine(score: HandScore | null): string {
+  if (!score) return 'No scored contract';
   const required = 6 + score.contract.level;
   return `${score.contract.tricksMade} tricks / ${required} needed`;
 }

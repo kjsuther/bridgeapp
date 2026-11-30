@@ -1,3 +1,4 @@
+import { BoardIdentity } from './BoardIdentity';
 import { useGame } from '@/context/GameContext';
 import { ArrowRight, Scale, Timer, Microscope, ChevronDown, ChevronRight } from 'lucide-react';
 import { rawScoreForNS } from '@/lib/impScoring';
@@ -9,24 +10,26 @@ import { useState } from 'react';
 
 export function ScorePanel({ showMatch = true }: { showMatch?: boolean } = {}) {
   const {
-    lastScore, phase, contract, vulnerability, handNumber, handRole,
+    lastScore, phase, contract, vulnerability, handRole,
     matchState, matchPointDifference, boardPointDifference,
-    turnTimes, gameTurnTimes, replayOfHandNumber,
-    lastCompletedHandId, lastCompletedHandNumber,
+    turnTimes, gameTurnTimes, replayOfHandNumber, currentBoardNumber, originalHandNumber, replayHandNumber, lastCompletedBoard,
+    lastCompletedHandId, currentHandId,
   } = useGame();
 
   const handComplete = phase === 'scoring' || phase === 'finished';
+  const resultHandId = handComplete ? currentHandId : lastCompletedHandId;
+  const resultIdentity = handComplete ? { boardNumber: currentBoardNumber, originalHandNumber, replayHandNumber } : lastCompletedBoard;
   const phaseLabel = phase === 'bidding' ? 'Bidding' : phase === 'playing' ? 'Playing' : handComplete ? 'Complete' : '';
 
   return (
     <div className="space-y-3">
       {/* Current Hand section */}
       <div className="bg-slate-800/70 backdrop-blur rounded-xl border border-slate-700/50 p-4 space-y-2">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-start justify-between gap-2">
           <h3 className="text-white font-medium text-sm">Current Hand</h3>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {phaseLabel && <span className="text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full bg-slate-700 text-slate-300">{phaseLabel}</span>}
-            <span className="text-xs text-slate-400">Board {matchState.boardNumber} · Hand {handNumber}</span>
+            <span className="text-xs text-slate-400"><BoardIdentity boardNumber={currentBoardNumber} originalHandNumber={originalHandNumber} replayHandNumber={replayHandNumber} /></span>
           </div>
         </div>
 
@@ -42,12 +45,12 @@ export function ScorePanel({ showMatch = true }: { showMatch?: boolean } = {}) {
       </div>
 
       {/* Last Completed Hand section — visible during all phases, not just scoring */}
-      {lastScore && lastCompletedHandId && (
+      {lastScore && resultHandId && (
         <div className="bg-slate-800/70 backdrop-blur rounded-xl border border-slate-700/50 p-4 space-y-3">
           <div className="flex items-center justify-between">
-            <h3 className="text-white font-medium text-sm">Last Completed Hand</h3>
-            {lastCompletedHandNumber != null && (
-              <span className="text-xs text-slate-400">Hand {lastCompletedHandNumber}</span>
+            <h3 className="text-white font-medium text-sm">Completed Hand</h3>
+            {resultIdentity && (
+              <span className="text-xs text-slate-400"><BoardIdentity {...resultIdentity} /></span>
             )}
           </div>
           <div className={`rounded-lg p-3 ${lastScore.made ? 'bg-emerald-950/40 border border-emerald-700/30' : 'bg-red-950/40 border border-red-800/30'}`}>
@@ -92,7 +95,7 @@ export function ScorePanel({ showMatch = true }: { showMatch?: boolean } = {}) {
             </div>
           </div>
           <button
-            onClick={() => openDoubleDummyWindow(lastCompletedHandId)}
+            onClick={() => openDoubleDummyWindow(resultHandId)}
             className="w-full flex items-center justify-center gap-2 rounded-lg bg-amber-700 px-4 py-2 text-sm font-medium text-white hover:bg-amber-600 transition-colors"
           >
             <Microscope className="w-4 h-4" />
@@ -110,7 +113,7 @@ export function ScorePanel({ showMatch = true }: { showMatch?: boolean } = {}) {
               <h3 className="text-white font-medium text-sm">Match Total</h3>
             </div>
             <span className="text-xs text-slate-500">
-              Board {matchState.boardNumber}
+              {matchState.completedComparisons} comparisons completed
             </span>
           </div>
           <div className="flex justify-between text-sm">
@@ -194,7 +197,7 @@ function CompletedBoardsList({ boards }: { boards: CompletedBoardInfo[] }) {
         {visible.map(board => (
           <div key={board.boardNumber} className="rounded-lg bg-slate-900/60 border border-slate-700/30 p-2 text-xs">
             <div className="flex items-center justify-between mb-1.5">
-              <span className="text-slate-300 font-medium">Board {board.boardNumber}</span>
+              <span className="text-slate-300 font-medium"><BoardIdentity {...board} /></span>
               <span className={`font-bold tabular-nums ${board.imps > 0 ? 'text-emerald-400' : board.imps < 0 ? 'text-blue-400' : 'text-slate-400'}`}>
                 {signed(board.imps)} IMP
               </span>

@@ -13,11 +13,12 @@ beforeEach(() => {
   phase = 'scoring'; partial = false;
   mock.from.mockReset().mockImplementation((table: string) => {
     let id: string;
+    let related = false;
     const query = {
-      select() { return this; }, eq(_key: string, value: string) { id = value; return this; },
+      select() { return this; }, eq(key: string, value: string) { if (key === 'id') id = value; if (key === 'board_number') related = true; return this; },
       maybeSingle() { return this; },
       then(resolve: (v: unknown) => unknown) {
-        const data = table === 'hands' ? { id, game_id: 'original-game', phase, dealer: 'N', vulnerability: 'none', contract: {}, score: {}, play_state: {} }
+        const data = table === 'hands' ? related ? [{id:'original',hand_role:'original',hand_number:24},{id:'replay',hand_role:'replay',hand_number:29}] : { board_number:18, hand_number:29, hand_role:'replay', id, game_id: 'original-game', phase, dealer: 'N', vulnerability: 'none', contract: {}, score: {}, play_state: {} }
           : table === 'games' ? { table_id: 'original-table' }
           : Object.entries(deal).slice(0, partial ? 2 : 4).map(([seat, cards]) => ({ seat, cards }));
         return Promise.resolve({ data, error: null }).then(resolve);
@@ -28,6 +29,9 @@ beforeEach(() => {
 it('loads the requested completed hand rather than whichever hand is now latest', async () => {
   const result = await loadHandDetail('completed-hand-1');
   expect(result?.handId).toBe('completed-hand-1');
+  expect(result?.boardNumber).toBe(18);
+  expect(result?.originalHandNumber).toBe(24);
+  expect(result?.replayHandNumber).toBe(29);
   expect(result?.tableId).toBe('original-table');
   expect(Object.values(result!.deal).flat()).toHaveLength(52);
 });

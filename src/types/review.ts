@@ -2,6 +2,9 @@ import type { Deal, Contract, AuctionEntry, PlayState, Seat, Vulnerability, Hand
 
 export interface HandDetail {
   handId: string;
+  boardNumber?: number | null;
+  originalHandNumber?: number | null;
+  replayHandNumber?: number | null;
   deal: Deal;
   auction: AuctionEntry[];
   contract: Contract;

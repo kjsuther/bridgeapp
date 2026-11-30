@@ -4,6 +4,9 @@
 
 A four-player rubber bridge table built with React, WebRTC, and Supabase.
 
+For permanent board numbering, SQL backfill, and deployment order, see
+[the migration guide](docs/permanent-board-numbers.md).
+
 Browser tabs, saved shortcuts, and shared links use Bridge Club branding from
 `public/bridge-icon-v1.svg`, the PNG/ICO icon fallbacks, and the 1200 by 630
 `public/bridge-club-share-v1.png` image. Open Graph and Twitter metadata live in

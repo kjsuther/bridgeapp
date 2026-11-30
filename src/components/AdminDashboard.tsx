@@ -1,3 +1,4 @@
+import { BoardIdentity } from './BoardIdentity';
 import { useEffect, useState, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { scheduleHand, INITIAL_ORIGINAL_HANDS } from '@/lib/matchSchedule';
@@ -26,6 +27,7 @@ interface AdminGameInfo {
 }
 
 interface AdminHandInfo {
+  board_number: number;
   id: string;
   game_id: string;
   hand_number: number;
@@ -58,7 +60,7 @@ export function AdminDashboard({ onBack }: AdminProps) {
     const [{ data: tablesData }, { data: gamesData }, { data: handsData }] = await Promise.all([
       supabase.from('tables').select('*').order('created_at', { ascending: false }),
       supabase.from('games').select('id, table_id, status, hand_number, created_at').order('created_at', { ascending: false }),
-      supabase.from('hands').select('id, game_id, hand_number, hand_role, original_hand_id, dealer, vulnerability, phase, contract, imp_result, state_version').order('hand_number', { ascending: true }),
+      supabase.from('hands').select('id, game_id, board_number, hand_number, hand_role, original_hand_id, dealer, vulnerability, phase, contract, imp_result, state_version').order('hand_number', { ascending: true }),
     ]);
 
     const tMap: Record<string, string> = {};
@@ -153,7 +155,7 @@ export function AdminDashboard({ onBack }: AdminProps) {
                       <span>{handCount} hand{handCount !== 1 ? 's' : ''}</span>
                       {table && (
                         <span className={table.match_board_number > 0 ? 'text-amber-400' : ''}>
-                          {table.match_board_number} board{table.match_board_number !== 1 ? 's' : ''}
+                          {table.match_board_number} comparisons completed
                         </span>
                       )}
                       <span className="text-slate-600">#{game.id.slice(0, 6)}</span>
@@ -162,9 +164,7 @@ export function AdminDashboard({ onBack }: AdminProps) {
                     {(() => {
                       const gameHandObjs = hands.filter(h => h.game_id === game.id);
                       const boardNums = gameHandObjs
-                        .map(h => h.hand_role === 'replay' && h.original_hand_id
-                          ? gameHandObjs.find(o => o.id === h.original_hand_id)?.hand_number ?? h.hand_number
-                          : h.hand_number)
+                        .map(h => h.board_number)
                         .filter((n, i, arr) => arr.indexOf(n) === i)
                         .sort((a, b) => a - b);
                       if (boardNums.length === 0) return null;
@@ -290,7 +290,7 @@ function GameDetail({ game, table, hands, tableName }: GameDetailProps) {
             <div className="text-sm text-slate-300">
               <span className="inline-flex items-center gap-1.5">
                 <Circle className="w-3.5 h-3.5 text-emerald-400" />
-                New original hand — board {nextSchedule.boardNumber}
+                New original hand - board number assigned when dealt
               </span>
             </div>
           ) : nextSchedule.originalHandNumber !== null ? (
@@ -298,7 +298,7 @@ function GameDetail({ game, table, hands, tableName }: GameDetailProps) {
               <div className="text-sm text-slate-300">
                 <span className="inline-flex items-center gap-1.5">
                   <Repeat2 className="w-3.5 h-3.5 text-amber-400" />
-                  Replay of hand {nextSchedule.originalHandNumber} (board {nextSchedule.boardNumber})
+                  Replay of hand {nextSchedule.originalHandNumber} (board {nextSchedule.boardNumber ?? '—'})
                 </span>
               </div>
               <div className="text-xs text-slate-500 ml-5">
@@ -340,7 +340,7 @@ function HandPairRow({ pair }: HandPairRowProps) {
   const replayComplete = replay && (replay.phase === 'scoring' || replay.phase === 'finished');
   const impValue = replay?.imp_result?.imps;
   const netPoints = replay?.imp_result?.netPoints;
-  const boardNumber = pair.originalHandNumber || original?.hand_number || 0;
+  const boardNumber = original?.board_number ?? replay?.board_number ?? null;
 
   return (
     <div className={`rounded-xl border overflow-hidden ${
@@ -352,7 +352,7 @@ function HandPairRow({ pair }: HandPairRowProps) {
     }`}>
       {/* Board number header */}
       <div className="px-4 py-1.5 bg-slate-900/40 border-b border-slate-700/20 flex items-center justify-between">
-        <span className="text-xs font-medium text-slate-400">Board {boardNumber}</span>
+        <span className="text-xs font-medium text-slate-400"><BoardIdentity boardNumber={boardNumber} originalHandNumber={original?.hand_number ?? (pair.originalHandNumber || null)} replayHandNumber={replay?.hand_number} /></span>
         {replayComplete && impValue !== undefined && impValue !== null && (
           <span className={`text-xs font-bold ${impValue > 0 ? 'text-emerald-400' : impValue < 0 ? 'text-blue-400' : 'text-slate-400'}`}>
             {impValue > 0 ? '+' : ''}{impValue} IMP

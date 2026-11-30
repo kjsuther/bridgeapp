@@ -39,6 +39,7 @@ let finished: boolean;
 let completedHistory: unknown[] | null;
 let currentHandNumber: number;
 let currentPlaySeat: Seat;
+let currentHandRole: 'original' | 'replay';
 let scheduleRows: (ScheduledHand & { vulnerability: string })[] | null;
 let scheduleFailure: boolean;
 let renders: Map<typeof harness.slots, () => GameValues>;
@@ -70,6 +71,7 @@ function mountClient(seat: string) {
   return slots;
 }
 beforeEach(() => {
+  currentHandRole = 'original';
   vi.useFakeTimers();
   vi.stubGlobal('window', new EventTarget());
   vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }));
@@ -98,16 +100,16 @@ beforeEach(() => {
     let requestedHand: string | null = null;
     const query = {
       update() { return this; }, lt() { return this; },
-      select(columns: string) { if (columns.includes('original_hand_id, dealer')) scheduling = true; return this; }, eq(key: string, value: string) { if (key === 'hand_role') replay = true; if (key === 'id' || key === 'hand_id') requestedHand = value; return this; },
+      select(columns: string) { if (columns.includes('original_hand_id, dealer')) scheduling = true; if (columns.includes('games!inner')) history = true; return this; }, eq(key: string, value: string) { if (key === 'hand_role') replay = true; if (key === 'id' || key === 'hand_id') requestedHand = value; return this; },
       in(key: string) { if (key === 'phase') history = true; return this; }, order() { return this; }, limit() { return this; }, maybeSingle() { single = true; return this; },
       then(resolve: (value: unknown) => unknown) {
         const handNumber = table === 'hands' && requestedHand === 'hand-1' ? 1 : currentHandNumber;
         const completed = finished || (requestedHand === 'hand-1' && currentHandNumber > 1);
         const hand = {
-          id: `hand-${handNumber}`, hand_number: handNumber, state_version: completed ? 2 : 1,
+          id: `hand-${handNumber}`, board_number: currentHandRole === 'replay' ? 18 : 17 + handNumber, hand_number: handNumber, state_version: completed ? 2 : 1,
           dealer: 'N', vulnerability: 'none', phase: completed ? 'scoring' : handNumber > 1 ? 'bidding' : 'playing',
           contract: { level: 4, strain: 'H', declarer: 'S', doubled: 0, tricksMade: 10 },
-          play_state: createInitialPlayState(currentPlaySeat), auction: [], hand_role: 'original',
+          play_state: createInitialPlayState(currentPlaySeat), auction: [], hand_role: currentHandRole, original_hand_id: currentHandRole === 'replay' ? 'original-24' : null,
           score: completed ? { summary: 'Made 4H' } : null,
         };
         const data = table === 'games' ? { id: 'game', hand_number: currentHandNumber }
@@ -175,12 +177,15 @@ it('lets each player leave their completed summary independently after a newer h
     const view = renders.get(client)!();
     expect(view.phase).toBe('scoring');
     expect(view.currentHandId).toBe('hand-1');
+    expect(view.currentBoardNumber).toBe(18);
+    expect(view.originalHandNumber).toBe(1);
     expect(view.nextHandAvailable).toBe(true);
   }
   await renders.get(clients[2])!().startNewHand();
   await settle();
   expect(renders.get(clients[2])!().currentHandId).toBe('hand-2');
   expect(renders.get(clients[2])!().phase).toBe('bidding');
+  expect(renders.get(clients[2])!().currentBoardNumber).toBe(19);
   expect(renders.get(clients[0])!().currentHandId).toBe('hand-1');
   expect(renders.get(clients[1])!().currentHandId).toBe('hand-1');
   expect(renders.get(clients[3])!().currentHandId).toBe('hand-1');
@@ -212,6 +217,8 @@ it('shows the completed summary when the next deal arrives before the final-play
   expect(view.currentHandId).toBe('hand-1');
   expect(view.phase).toBe('scoring');
   expect(view.nextHandAvailable).toBe(true);
+  expect(view.handNumber).toBe(1);
+  expect(view.currentBoardNumber).toBe(18);
   expect(Object.values(view.deal ?? {}).map(cards => cards.length)).toEqual([13, 13, 13, 13]);
 });
 
@@ -277,4 +284,32 @@ it('deals fresh if none fit and permits retry after a history-read failure witho
     p_hand_number: 17, p_dealer: 'S', p_hand_role: 'original',
   }));
   expect(harness.rpc.mock.calls[0][1]).not.toHaveProperty('p_original_hand_id');
+});
+
+
+it('loads a replay with three separate identities rather than using a completed-comparison count', async () => {
+  currentHandNumber = 29;
+  currentHandRole = 'replay';
+  completedHistory = [{ id: 'original-24', hand_number: 24, board_number: 18, hand_role: 'original', phase: 'finished', contract: null }];
+  const client = mountClient('S');
+  await settle();
+  const view = renders.get(client)!();
+  expect(view.handNumber).toBe(29);
+  expect(view.currentBoardNumber).toBe(18);
+  expect(view.originalHandNumber).toBe(24);
+  expect(view.replayHandNumber).toBe(29);
+  expect(view.matchState.completedComparisons).toBe(0);
+});
+
+it('does not renumber completed comparisons when replay completion order differs from deal order', async () => {
+  completedHistory = [
+    { id: 'original-24', hand_number: 24, board_number: 18, hand_role: 'original', phase: 'finished' },
+    { id: 'original-25', hand_number: 25, board_number: 19, hand_role: 'original', phase: 'finished' },
+    { id: 'replay-28', hand_number: 28, board_number: 19, hand_role: 'replay', original_hand_id: 'original-25', phase: 'finished' },
+    { id: 'replay-29', hand_number: 29, board_number: 18, hand_role: 'replay', original_hand_id: 'original-24', phase: 'finished' },
+  ];
+  const client = mountClient('S');
+  await settle();
+  expect(renders.get(client)!().matchState.completedBoards.map(board => [board.boardNumber, board.originalHandNumber, board.replayHandNumber]))
+    .toEqual([[18,24,29],[19,25,28]]);
 });

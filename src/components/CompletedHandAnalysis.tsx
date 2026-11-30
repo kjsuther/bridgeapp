@@ -1,3 +1,4 @@
+import { BoardIdentity } from './BoardIdentity';
 import { useEffect, useState } from 'react';
 import type { HandDetail, SeatNames } from '@/types/review';
 import { loadHandDetail, loadSeatNames } from '@/lib/handReview';
@@ -40,6 +41,7 @@ export function CompletedHandAnalysis({ handId }: { handId: string }) {
         {loading ? <p role="status">Loading completed hand…</p> : !detail ? (
           <p role="alert">Analysis is available for completed hands with a contract. This hand may be passed out, unavailable, or not accessible to your account.</p>
         ) : <>
+          <p className="mb-3 text-sm text-slate-300"><BoardIdentity boardNumber={detail.boardNumber ?? null} originalHandNumber={detail.originalHandNumber ?? null} replayHandNumber={detail.replayHandNumber} /></p>
           <p className="mb-3 text-sm text-slate-300">Step through the recorded play. Dots show declarer’s best possible result against the contract for every legal next card.</p>
           <div className="mb-4 flex flex-wrap items-center justify-center gap-3">
             <button onClick={() => setIndex(-1)} className="rounded bg-slate-700 px-3 py-2">Opening lead</button>
