@@ -316,6 +316,7 @@ describe('camera selection', () => {
 
   it('adds video to existing audio-only peers when the chosen camera succeeds', async () => {
     const a = HookHarness('a', Promise.reject(new DOMException('Unavailable', 'NotReadableError')));
+    streamQueue.push(Promise.reject(new DOMException('Unavailable', 'NotReadableError')));
     streamQueue.push(new Stream([new Track('audio', 'a:audio')]));
     await settle();
     HookHarness('b');
@@ -353,4 +354,101 @@ describe('camera selection', () => {
     navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
     expect(navigator.mediaDevices.enumerateDevices).toHaveBeenCalledTimes(1);
   });
+});
+
+
+describe('Safari camera discovery recovery', () => {
+  it('starts video and reveals device IDs even when microphone permission is denied', async () => {
+    const video = new Track('video', 'a:mac');
+    vi.mocked(navigator.mediaDevices.enumerateDevices).mockImplementation(async () => [
+      { kind: 'videoinput', deviceId: video.stopped ? '' : 'mac', label: 'Mac Camera' } as MediaDeviceInfo,
+    ]);
+    const a = HookHarness('a', Promise.reject(new DOMException('Microphone denied', 'NotAllowedError')));
+    streamQueue.push(new Stream([video]), Promise.reject(new DOMException('Denied', 'NotAllowedError')));
+    await settle();
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenNthCalledWith(2, {
+      video: expect.any(Object), audio: false,
+    });
+    expect(a.local().getVideoTracks()).toEqual([video]);
+    expect(video.stopped).toBe(false);
+    expect(a.cameraError()).toBe(null);
+    expect(harness.states[3]).toBe(false);
+    expect(harness.states[7]).toEqual([expect.objectContaining({ deviceId: 'mac' })]);
+    expect(channels).toHaveLength(1);
+  });
+
+  it('recovers a saved camera ID that Safari no longer recognizes using the browser default', async () => {
+    vi.mocked(localStorage.getItem).mockReturnValue('expired-id');
+    const a = HookHarness('a', Promise.reject(new DOMException('ID changed', 'OverconstrainedError')));
+    const video = new Track('video', 'a:default');
+    const microphone = new Track('audio', 'a:audio');
+    streamQueue.push(new Stream([video]), new Stream([microphone]));
+    await settle();
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenNthCalledWith(2, {
+      video: expect.not.objectContaining({ deviceId: expect.anything() }), audio: false,
+    });
+    expect(a.local().getTracks()).toEqual([video, microphone]);
+    expect(localStorage.removeItem).toHaveBeenCalledWith('bridge-camera-device-id');
+    expect(harness.states[8]).toBe('');
+  });
+
+  it('keeps the camera permission error when both camera and microphone are blocked', async () => {
+    const a = HookHarness('a', Promise.reject(new DOMException('Denied', 'NotAllowedError')));
+    streamQueue.push(Promise.reject(new DOMException('Denied', 'NotAllowedError')),
+      Promise.reject(new DOMException('Denied', 'NotAllowedError')));
+    await settle();
+    expect(a.local().getTracks()).toHaveLength(0);
+    expect(a.cameraError()).toContain('Camera access is blocked');
+  });
+
+  it('releases video when leaving while the independent microphone request is pending', async () => {
+    let finish!: (stream: Stream) => void;
+    const video = new Track('video', 'a:mac');
+    const microphone = new Track('audio', 'a:audio');
+    const a = HookHarness('a', Promise.reject(new DOMException('Combined failure', 'NotFoundError')));
+    streamQueue.push(new Stream([video]), new Promise(resolve => { finish = resolve; }));
+    await settle();
+    a.cleanup();
+    finish(new Stream([microphone]));
+    await settle();
+    expect(video.stopped).toBe(true);
+    expect(microphone.stopped).toBe(true);
+    expect(channels).toHaveLength(0);
+  });
+});
+
+
+it('releases switching controls after a hanging camera and keeps the previous call intact', async () => {
+  const a = HookHarness('a');
+  await settle();
+  const previous = a.local();
+  let finish!: (stream: Stream) => void;
+  streamQueue.push(new Promise(resolve => { finish = resolve; }));
+  const pending = a.api.selectCamera('phone');
+  await vi.advanceTimersByTimeAsync(20000);
+  await pending;
+  expect(a.local()).toBe(previous);
+  expect(previous.getTracks().every(track => !track.stopped)).toBe(true);
+  expect(harness.states[9]).toBe(false);
+  expect(a.cameraError()).toContain('still waiting');
+  const late = new Track('video', 'a:late-phone');
+  finish(new Stream([late]));
+  await settle();
+  expect(late.stopped).toBe(true);
+  expect(localStorage.setItem).not.toHaveBeenCalled();
+});
+
+it('refreshes cameras when returning from Safari permission settings and removes the focus listener', async () => {
+  const browser = new EventTarget();
+  vi.stubGlobal('addEventListener', browser.addEventListener.bind(browser));
+  vi.stubGlobal('removeEventListener', browser.removeEventListener.bind(browser));
+  const a = HookHarness('a');
+  await settle();
+  vi.mocked(navigator.mediaDevices.enumerateDevices).mockClear();
+  browser.dispatchEvent(new Event('focus'));
+  await settle();
+  expect(navigator.mediaDevices.enumerateDevices).toHaveBeenCalledOnce();
+  a.cleanup();
+  browser.dispatchEvent(new Event('focus'));
+  expect(navigator.mediaDevices.enumerateDevices).toHaveBeenCalledOnce();
 });

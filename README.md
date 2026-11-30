@@ -219,3 +219,21 @@ reviewed in the current game window. Click Continue to next hand to deal, or Joi
 next hand to catch up to a hand already dealt. Cameras/audio stay connected.
 No additional database migration is required. Reloading the browser or leaving
 and re-entering a table loads the latest hand rather than restoring an old review.
+
+
+### Safari camera recovery
+
+If Table Settings only shows Browser default, click **Enable camera and find
+devices** to request capture, then choose a camera once Safari exposes the device
+list. Use the published site directly. In Safari > Settings > Websites, allow
+the site under Camera and Microphone. The settings panel includes these steps.
+Camera discovery refreshes after capture, on device changes, and when returning
+to the browser after changing permissions.
+
+Startup retries video independently when combined camera/microphone capture
+fails, allowing video even when microphone access fails. An unavailable saved
+camera ID falls back to the browser default on startup. Explicit camera switches
+still retain the previous camera on failure. Capture requests time out after
+20 seconds so a waiting phone camera cannot leave the selector disabled forever;
+any media arriving after the timeout is stopped. A browser or OS permission
+denial still requires the player to allow camera access. No SQL changes.
