@@ -142,6 +142,21 @@ and speakers enabled.
 
 ## Live player information and camera startup
 
+Each player can select a webcam in **Table Settings → Your camera**. The choice
+is saved in that browser on that device and requested explicitly on future visits.
+Choose **Browser default** to clear it. Camera names become available after the
+browser grants media permission; use **Refresh camera list** after connecting a
+device, or **Retry camera** to reconnect an unavailable selection.
+The selector also works while initial camera access is pending, so a player can
+escape a linked-phone request that has not finished connecting.
+
+Switching replaces outgoing video for all connected peers and preserves the
+existing microphone track and mute state. An audio-only session can add video
+after selecting a working camera. Failed switches keep the previous selection;
+camera errors expose a link back to settings instead of silently selecting another
+device. Devices added/removed are refreshed through the browser's device-change
+event. Real-camera behavior still needs a multiplayer check after publication.
+
 Apply `supabase/migrations/20261026010000_016_realtime_profile_updates.sql`
 in the Supabase SQL Editor when deploying the player-sync update. It adds
 profiles to the Realtime publication without changing existing access policies.

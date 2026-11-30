@@ -13,6 +13,7 @@ vi.mock('react', () => ({
   useCallback: (fn: unknown) => fn,
   useEffect: (fn: () => void | (() => void)) => { harness.effects.push(fn); },
   useState: (initial: unknown) => {
+    initial = typeof initial === 'function' ? initial() : initial;
     const slot = harness.states.length;
     harness.states.push(initial);
     return [initial, (value: unknown) => {
@@ -95,12 +96,28 @@ class Peer {
   onicecandidate?: unknown;
   candidateBeforeDescription = false;
   restartIce = vi.fn();
+  rejectCamera: string | null = null;
+  negotiationPending = false;
   constructor() { pcs.push(this); }
   addTrack(track: Track) {
     this.senders.push(track);
     this.owner = track.id.split(':')[0];
-    if (this.senders.length === 1) queueMicrotask(() => this.onnegotiationneeded?.());
+    if (!this.negotiationPending) {
+      this.negotiationPending = true;
+      queueMicrotask(() => { this.negotiationPending = false; this.onnegotiationneeded?.(); });
+    }
   }
+  getSenders() {
+    const tracks = this.senders;
+    return this.senders.map((_track, index) => ({
+      get track() { return tracks[index]; },
+      replaceTrack: async (track: Track) => {
+        if (this.rejectCamera === track.id) throw new Error('Replacement failed');
+        this.senders[index] = track;
+      },
+    }));
+  }
+  removeTrack(sender: { track: Track }) { this.senders = this.senders.filter(track => track !== sender.track); }
   async setLocalDescription() {
     await Promise.resolve();
     const type = this.signalingState === 'have-remote-offer' ? 'answer' : 'offer';
@@ -128,10 +145,13 @@ function HookHarness(user: string, media: Stream | Promise<Stream> = new Stream(
   streamQueue.push(media);
   harness.effects = [];
   const stateOffset = harness.states.length;
-  useWebRTC({ tableId: 'same-table', userId: user, enabled: true });
-  const cleanup = harness.effects[0]() as () => void;
+  const api = useWebRTC({ tableId: 'same-table', userId: user, enabled: true });
+  const effects = harness.effects.map(effect => effect());
+  const cleanup = () => effects.forEach(effect => { if (effect) effect(); });
   cleanups.push(cleanup);
-  return { cleanup, streams: () => harness.states[stateOffset + 1] as Map<string, Stream> };
+  return { cleanup, api, local: () => harness.states[stateOffset] as Stream,
+    cameraError: () => harness.states[stateOffset + 10] as string | null,
+    streams: () => harness.states[stateOffset + 1] as Map<string, Stream> };
 }
 beforeEach(() => {
   vi.useFakeTimers();
@@ -143,7 +163,15 @@ beforeEach(() => {
   });
   vi.stubGlobal('RTCPeerConnection', Peer);
   vi.stubGlobal('MediaStream', Stream);
-  vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: vi.fn(() => Promise.resolve(streamQueue.shift())) } });
+  vi.stubGlobal('localStorage', { getItem: vi.fn(() => null), setItem: vi.fn(), removeItem: vi.fn() });
+  vi.stubGlobal('navigator', { mediaDevices: Object.assign(new EventTarget(), {
+    getUserMedia: vi.fn(() => Promise.resolve(streamQueue.shift())),
+    enumerateDevices: vi.fn(async () => [
+      { kind: 'videoinput', deviceId: 'webcam', label: 'USB Webcam' },
+      { kind: 'videoinput', deviceId: 'phone', label: 'Phone Camera' },
+      { kind: 'audioinput', deviceId: 'mic', label: 'Microphone' },
+    ]),
+  }) });
 });
 afterEach(() => {
   for (const cleanup of cleanups) cleanup();
@@ -201,5 +229,128 @@ describe('four-player camera startup', () => {
     finish(old); await settle();
     expect(old.getTracks()[0].stopped).toBe(true);
     expect(channels.map(c => c.user)).toEqual(['b']);
+  });
+});
+
+describe('camera selection', () => {
+  it('allows a saved webcam choice while initial phone capture is still pending', async () => {
+    let resolve!: (stream: Stream) => void;
+    const waiting = HookHarness('a', new Promise(done => { resolve = done; }));
+    await waiting.api.selectCamera('webcam');
+    expect(localStorage.setItem).toHaveBeenCalledWith('bridge-camera-device-id', 'webcam');
+    expect(harness.states[8]).toBe('webcam');
+    // Restarting the capture effect cancels the old session. Late phone media
+    // must be released instead of replacing the newly requested webcam.
+    waiting.cleanup();
+    const latePhone = new Track('video', 'a:phone');
+    resolve(new Stream([latePhone]));
+    await settle();
+    expect(latePhone.stopped).toBe(true);
+    expect(channels).toHaveLength(0);
+  });
+  it('lists cameras and switches all three outgoing videos without replacing the microphone or peers', async () => {
+    const microphone = new Track('audio', 'a:audio');
+    microphone.enabled = false;
+    const oldVideo = new Track('video', 'a:old');
+    const a = HookHarness('a', new Stream([microphone, oldVideo]));
+    HookHarness('b'); HookHarness('c'); HookHarness('d');
+    await settle();
+    const originalPeers = pcs.filter(pc => pc.owner === 'a');
+    expect(originalPeers).toHaveLength(3);
+    const camera = new Track('video', 'a:usb');
+    streamQueue.push(new Stream([camera]));
+    await a.api.selectCamera('webcam');
+    expect(a.local().getVideoTracks()).toEqual([camera]);
+    expect(a.local().getAudioTracks()).toEqual([microphone]);
+    expect(microphone.enabled).toBe(false);
+    expect(microphone.stopped).toBe(false);
+    expect(oldVideo.stopped).toBe(true);
+    expect(originalPeers.every(pc => pc.senders.includes(camera))).toBe(true);
+    expect(pcs).toHaveLength(12);
+    expect(channels).toHaveLength(4);
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenLastCalledWith({ audio: false, video: expect.objectContaining({ deviceId: { exact: 'webcam' } }) });
+    expect(localStorage.setItem).toHaveBeenCalledWith('bridge-camera-device-id', 'webcam');
+    expect(harness.states.some(state => Array.isArray(state) && state.length === 2 && state.every(item => item.kind === 'videoinput'))).toBe(true);
+  });
+
+  it('uses the saved camera on startup and preserves an explicitly paused camera when switching', async () => {
+    vi.mocked(localStorage.getItem).mockReturnValue('webcam');
+    const a = HookHarness('a');
+    await settle();
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledWith(expect.objectContaining({ video: expect.objectContaining({ deviceId: { exact: 'webcam' } }) }));
+    a.api.toggleVideo();
+    const camera = new Track('video', 'a:phone');
+    streamQueue.push(new Stream([camera]));
+    await a.api.selectCamera('phone');
+    expect(camera.enabled).toBe(false);
+  });
+
+  it('keeps the current camera and preference when a different device cannot be opened', async () => {
+    const a = HookHarness('a');
+    await settle();
+    const previous = a.local();
+    streamQueue.push(Promise.reject(new DOMException('Gone', 'NotFoundError')));
+    await a.api.selectCamera('missing');
+    expect(a.local()).toBe(previous);
+    expect(previous.getVideoTracks()[0].stopped).toBe(false);
+    expect(localStorage.setItem).not.toHaveBeenCalled();
+    expect(a.cameraError()).toContain('unavailable');
+  });
+
+  it('rolls successful peers back if another peer rejects the new camera', async () => {
+    const a = HookHarness('a'); HookHarness('b'); HookHarness('c');
+    await settle();
+    const previous = a.local();
+    const originalPeers = pcs.filter(pc => pc.owner === 'a');
+    originalPeers[1].rejectCamera = 'a:bad';
+    const bad = new Track('video', 'a:bad');
+    streamQueue.push(new Stream([bad]));
+    await a.api.selectCamera('phone');
+    expect(originalPeers.every(pc => pc.senders.includes(previous.getVideoTracks()[0]))).toBe(true);
+    expect(previous.getVideoTracks()[0].stopped).toBe(false);
+    expect(previous.getAudioTracks()[0].stopped).toBe(false);
+    expect(bad.stopped).toBe(true);
+    expect(a.local()).toBe(previous);
+    expect(localStorage.setItem).not.toHaveBeenCalled();
+  });
+
+  it('adds video to existing audio-only peers when the chosen camera succeeds', async () => {
+    const a = HookHarness('a', Promise.reject(new DOMException('Unavailable', 'NotReadableError')));
+    streamQueue.push(new Stream([new Track('audio', 'a:audio')]));
+    await settle();
+    HookHarness('b');
+    await settle();
+    const camera = new Track('video', 'a:usb');
+    streamQueue.push(new Stream([camera]));
+    await a.api.selectCamera('webcam');
+    expect(a.local().getVideoTracks()).toEqual([camera]);
+    expect(pcs.find(pc => pc.owner === 'a')!.senders).toContain(camera);
+    expect(camera.enabled).toBe(true);
+  });
+
+  it('stops a camera that resolves after leaving and never saves that pending selection', async () => {
+    const a = HookHarness('a');
+    await settle();
+    let resolve!: (stream: Stream) => void;
+    const camera = new Track('video', 'a:late');
+    streamQueue.push(new Promise(done => { resolve = done; }));
+    const switching = a.api.selectCamera('phone');
+    a.cleanup();
+    resolve(new Stream([camera]));
+    await switching;
+    expect(camera.stopped).toBe(true);
+    expect(localStorage.setItem).not.toHaveBeenCalled();
+  });
+
+  it('refreshes device options on plug/unplug and removes that listener when leaving', async () => {
+    const a = HookHarness('a');
+    await settle();
+    vi.mocked(navigator.mediaDevices.enumerateDevices).mockClear();
+    navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
+    await settle();
+    expect(navigator.mediaDevices.enumerateDevices).toHaveBeenCalledTimes(1);
+    a.cleanup();
+    navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
+    expect(navigator.mediaDevices.enumerateDevices).toHaveBeenCalledTimes(1);
   });
 });
