@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest';
 import { scoreHand } from '@/lib/scoring';
 const context = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 vi.mock('@/context/GameContext', () => ({ useGame: () => context.value }));
-import { ScorePanel } from './ScorePanel';
+import { ScorePanel, CompletedBoardsList } from './ScorePanel';
 it('retains IMPs alongside signed board and cumulative point differences', () => {
   const contract = { level: 4, strain: 'H', declarer: 'S', doubled: 0, tricksMade: 10 } as const;
   context.value = { phase: 'scoring', contract, lastScore: scoreHand(contract, 'none'), vulnerability: 'none', handNumber: 12,
@@ -22,4 +22,10 @@ it('retains IMPs alongside signed board and cumulative point differences', () =>
   expect(html).toContain('A +450 / B -450');
   expect(html).toContain('Score (N-S):');
   expect(html).toContain('Completed Hand');
+});
+
+it('shows compact individual results from Team B perspective without changing the stored board',()=>{
+  const board={boardNumber:18,originalHandNumber:24,replayHandNumber:29,originalHandId:'original',replayHandId:'replay',originalContract:null,replayContract:null,originalMade:null,replayMade:null,imps:4,netPoints:160};
+  const html=renderToStaticMarkup(<CompletedBoardsList boards={[board]} team="B" />);
+  expect(html).toContain('Team B -4 IMP');expect(html).toContain('Team B: -160');expect(board.imps).toBe(4);
 });

@@ -1,3 +1,5 @@
+import { GameSidebar } from './GameSidebar';
+import { useHandTransition } from '@/hooks/useHandTransition';
 import { BoardIdentity } from './BoardIdentity';
 import { useGame } from '@/context/GameContext';
 import { useWebRTC } from '@/hooks/useWebRTC';
@@ -10,7 +12,7 @@ import { ScorePanel, NextHandButton } from '@/components/ScorePanel';
 import { useCardPlayAnimation } from '@/hooks/useCardPlayAnimation';
 import { useTablePresence } from '@/hooks/usePresence';
 import { sortHand, dummySeat, isVulnerable } from '@/context/GameContext';
-import type { Card, Seat, Suit, UndoRequest, Bid, AuctionEntry, Phase } from '@/types/bridge';
+import type { Card, Seat, Suit, UndoRequest, Bid, AuctionEntry } from '@/types/bridge';
 import { SEATS, SUIT_SYMBOLS, STRAIN_SYMBOLS, sideOfSeat } from '@/types/bridge';
 import { getLegalCards } from '@/lib/play';
 import { highCardPoints } from '@/lib/dealing';
@@ -200,17 +202,9 @@ export function GameTable({ tableId, onLeave, onShowHistory }: GameTableProps) {
   const currentTrick = playState?.currentTrick ?? [];
   const handComplete = phase === 'scoring' || phase === 'finished';
 
-  const [holdFinalTrick, setHoldFinalTrick] = useState(false);
-  const prevPhaseRef = useRef<Phase>(phase);
-  useEffect(() => {
-    const prevPhase = prevPhaseRef.current;
-    prevPhaseRef.current = phase;
-    if (prevPhase === 'playing' && (phase === 'scoring' || phase === 'finished')) {
-      setHoldFinalTrick(true);
-      const timer = setTimeout(() => setHoldFinalTrick(false), 1000);
-      return () => clearTimeout(timer);
-    }
-  }, [phase]);
+  const transitionStage = useHandTransition(game.currentHandId, handComplete, passedOut, !!mySeat, game.startNewHand);
+  const holdFinalTrick = transitionStage === 'final-trick';
+  const revealResult = !holdFinalTrick;
 
   const [liveTurnMs, setLiveTurnMs] = useState(0);
   useEffect(() => {
@@ -285,14 +279,14 @@ export function GameTable({ tableId, onLeave, onShowHistory }: GameTableProps) {
     if (!deal) return [];
     const fullHand = sortHand(deal[seat], contract?.strain);
     const played = allPlayedCards[seat] ?? [];
-    if (handComplete) return fullHand;
+    if (handComplete && !holdFinalTrick) return fullHand;
     return fullHand.filter(
       (c) => !played.some((p) => p.suit === c.suit && p.rank === c.rank),
     );
   };
 
   const shouldShowHand = (seat: Seat): boolean => {
-    if (handComplete || seat === mySeat) return true;
+    if ((handComplete && !holdFinalTrick) || seat === mySeat) return true;
     if (phase !== 'playing' || !isDummyRevealed || !dummy) return false;
     if (seat === dummy) return true;
     return isDummySeat && seat === contract?.declarer;
@@ -758,15 +752,16 @@ export function GameTable({ tableId, onLeave, onShowHistory }: GameTableProps) {
 
               {(phase === 'scoring' || phase === 'finished') && !holdFinalTrick && (
                 <div className="flex flex-col items-center gap-2 max-h-full overflow-y-auto p-1">
+                  <p role="status" className="text-sm text-emerald-300">{transitionStage === 'failed' ? 'Could not advance automatically. Please retry.' : transitionStage === 'advancing' ? 'Joining next hand…' : 'Next hand starts automatically in 2 seconds.'}</p>
                   {passedOut ? (
                     <div className="bg-slate-800/80 rounded-xl p-4 text-center shrink-0">
                       <p className="text-slate-300">Hand passed out — no contract reached.</p>
-                      <NextHandButton />
+                      {transitionStage === 'failed' && <NextHandButton />}
                     </div>
                   ) : (
                     <>
                       <ScorePanel showMatch={false} />
-                      <NextHandButton />
+                      {transitionStage === 'failed' && <NextHandButton />}
                     </>
                   )}
                 </div>
@@ -861,7 +856,7 @@ export function GameTable({ tableId, onLeave, onShowHistory }: GameTableProps) {
 
         {/* Right sidebar: scoreboard */}
         <div className="w-72 lg:w-80 xl:w-96 bg-slate-900/80 backdrop-blur border-l border-slate-700/50 p-3 hidden lg:block overflow-y-auto">
-          <ScorePanel />
+          <GameSidebar revealResult={revealResult}>
 
           {/* Current Hand: live game info */}
           <div className="mt-3 space-y-3">
@@ -880,7 +875,7 @@ export function GameTable({ tableId, onLeave, onShowHistory }: GameTableProps) {
               <AuctionHistory />
             </div>
           </div>
-
+          </GameSidebar>
         </div>
       </div>
       {profileOpen && <ProfileSettings onClose={() => setProfileOpen(false)} />}

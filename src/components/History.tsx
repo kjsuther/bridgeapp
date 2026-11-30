@@ -1,3 +1,5 @@
+import { TeamImpResult } from './TeamImpResult';
+import { teamForSeat, teamPoints, type Team } from '@/lib/teamPerspective';
 import { BoardIdentity } from './BoardIdentity';
 import { boardHistory, type BoardHistoryHand } from '@/lib/boardHistory';
 import { AuctionComparison } from './AuctionComparison';
@@ -22,6 +24,7 @@ interface HistoryProps {
 }
 
 export interface HistoryBoard {
+  viewerTeam?: Team | null;
   boardNumber: number;
   originalHandNumber: number | null;
   replayHandNumber: number | null;
@@ -253,6 +256,7 @@ function TableHistory({
   gameId?: string;
   onBack: () => void;
 }) {
+  const { profile } = useAuth();
   const [boards, setBoards] = useState<HistoryBoard[]>([]);
   const [tableName, setTableName] = useState('');
   const [loading, setLoading] = useState(true);
@@ -266,6 +270,9 @@ function TableHistory({
         .eq('id', tableId)
         .maybeSingle();
 
+      const { data: player } = profile?.id ? await supabase.from('table_players').select('seat')
+        .eq('table_id', tableId).eq('user_id', profile.id).maybeSingle() : { data: null };
+      const viewerTeam = teamForSeat(player?.seat);
       setTableName(tableData?.name ?? 'Table');
 
       let gameQuery = supabase
@@ -300,6 +307,7 @@ function TableHistory({
 
       const entries = boardHistory(hands as BoardHistoryHand[]);
       setBoards(entries.map(entry => ({
+        viewerTeam,
         boardNumber: entry.boardNumber,
         originalHandNumber: entry.originalHandNumber,
         replayHandNumber: entry.replayHandNumber,
@@ -320,7 +328,7 @@ function TableHistory({
       })));
       setLoading(false);
     })();
-  }, [tableId, gameId, tableName]);
+  }, [tableId, gameId, tableName, profile?.id]);
 
   if (selectedBoard) {
     return (
@@ -403,7 +411,7 @@ export function HistoryBoardCard({ board, onCompare }: { board: HistoryBoard; on
         </div>
         <div className="flex items-center gap-3">
           <span className={`text-lg font-bold ${board.imps > 0 ? 'text-emerald-400' : board.imps < 0 ? 'text-blue-400' : 'text-slate-400'}`}>
-            {board.scored ? `${board.imps > 0 ? '+' : ''}${board.imps} IMP` : 'Not scored'}
+            {board.scored ? <TeamImpResult imps={board.imps} team={board.viewerTeam ?? null} /> : 'Not scored'}
           </span>
           <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-emerald-400 transition-colors" />
         </div>
@@ -428,7 +436,7 @@ export function HistoryBoardCard({ board, onCompare }: { board: HistoryBoard; on
 
       <div className="text-xs text-slate-500 mt-2 flex items-center gap-3">
         <span>Vul: <span className="text-slate-300">{vulLabel(board.vulnerability)}</span></span>
-        <span>Net: <span className="text-slate-300">{board.scored ? `${board.netPoints > 0 ? '+' : ''}${board.netPoints} pts` : 'Awaiting comparison'}</span></span>
+        <span>Net: <span className="text-slate-300">{board.scored ? `${teamPoints(board.netPoints, board.viewerTeam ?? null)} pts` : 'Awaiting comparison'}</span></span>
       </div>
     </button>
   );
@@ -507,9 +515,9 @@ function BoardComparison({ board, onBack }: { board: HistoryBoard; onBack: () =>
           <div className="flex items-center gap-4">
             <span className="text-xs text-slate-400">Vul: <span className="text-slate-200">{vulLabel(board.vulnerability)}</span></span>
             <span className={`text-lg font-bold ${board.imps > 0 ? 'text-emerald-400' : board.imps < 0 ? 'text-blue-400' : 'text-slate-400'}`}>
-              {board.scored ? `${board.imps > 0 ? '+' : ''}${board.imps} IMP` : 'Not scored'}
+              {board.scored ? <TeamImpResult imps={board.imps} team={board.viewerTeam ?? null} /> : 'Not scored'}
             </span>
-            <span className="text-sm text-amber-200">Raw point difference (Team A): {board.netPoints > 0 ? '+' : ''}{board.netPoints}</span>
+            <span className="text-sm text-amber-200">Raw point difference: {teamPoints(board.netPoints, board.viewerTeam ?? null)}</span>
           </div>
         </div>
 

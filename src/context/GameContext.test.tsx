@@ -1,3 +1,4 @@
+import { scheduleHandTransition } from '@/lib/handTransition';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createDeck } from '@/lib/dealing';
 import { createInitialPlayState } from '@/lib/play';
@@ -312,4 +313,16 @@ it('does not renumber completed comparisons when replay completion order differs
   await settle();
   expect(renders.get(client)!().matchState.completedBoards.map(board => [board.boardNumber, board.originalHandNumber, board.replayHandNumber]))
     .toEqual([[18,24,29],[19,25,28]]);
+});
+
+it('automatically advances all four players after the timed summary and creates only one next hand', async()=>{
+  finished=true;
+  const clients=seats.map(mountClient);await settle();
+  const cancellations=clients.map(client=>scheduleHandTransition(true,()=>{},()=>renders.get(client)!().startNewHand()));
+  await vi.advanceTimersByTimeAsync(3999);
+  expect(harness.rpc).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);await settle();
+  for(const client of clients) expect(renders.get(client)!().currentHandId).toBe('hand-2');
+  expect(currentHandNumber).toBe(2);
+  cancellations.forEach(cancel=>cancel());
 });

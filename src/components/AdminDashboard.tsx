@@ -355,7 +355,7 @@ function HandPairRow({ pair }: HandPairRowProps) {
         <span className="text-xs font-medium text-slate-400"><BoardIdentity boardNumber={boardNumber} originalHandNumber={original?.hand_number ?? (pair.originalHandNumber || null)} replayHandNumber={replay?.hand_number} /></span>
         {replayComplete && impValue !== undefined && impValue !== null && (
           <span className={`text-xs font-bold ${impValue > 0 ? 'text-emerald-400' : impValue < 0 ? 'text-blue-400' : 'text-slate-400'}`}>
-            {impValue > 0 ? '+' : ''}{impValue} IMP
+            Team A {impValue > 0 ? '+' : ''}{impValue} IMP
           </span>
         )}
       </div>
@@ -403,7 +403,7 @@ function HandPairRow({ pair }: HandPairRowProps) {
           </span>
           <span className="flex items-center gap-4">
             <span>Net: {netPoints !== undefined ? `${netPoints > 0 ? '+' : ''}${netPoints} pts` : '—'}</span>
-            <span className="font-bold">{impValue > 0 ? '+' : ''}{impValue} IMP</span>
+            <span className="font-bold">Team A {impValue > 0 ? '+' : ''}{impValue} IMP</span>
           </span>
         </div>
       )}

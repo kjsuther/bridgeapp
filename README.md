@@ -183,8 +183,8 @@ History opens in a separate window so the current table and its media connection
 stay mounted. Allow popups for the site if the browser blocks the history window.
 The history URL retains the selected table and game and uses the existing login.
 
-Each completed or passed-out hand stays on the table's result screen with all
-four original 13-card hands, without opening an additional dialog.
+Each completed hand briefly shows its result and original cards before advancing
+automatically, without opening an additional dialog.
 Realtime updates, reconnect/focus reads, and a visible-tab
 five-second recovery read keep all players current. The existing database card
 visibility policies still control access; this update requires no new SQL.
@@ -198,7 +198,7 @@ Hidden opponents use the card-back position. Server echoes, stale snapshots, and
 undo/replay of the same physical card do not replay its animation during that
 hand. Animation preferences and reduced-motion settings are respected.
 
-## Completed-hand analysis and independent progression
+## Completed-hand analysis and automatic progression
 
 The right sidebar and table result controls offer a separate double-dummy window
 for the specific completed hand. Its fixed hand ID remains unchanged even when
@@ -217,11 +217,16 @@ Replay comparisons align matching 13-card sets to the original screen positions,
 including the center trick. Both panels use the original suit display order.
 Seat labels, contracts, scores, and all solver inputs remain the actual values.
 
-Moving on is per player: another player dealing does not replace the hand being
-reviewed in the current game window. Click Continue to next hand to deal, or Join
-next hand to catch up to a hand already dealt. Cameras/audio stay connected.
-No additional database migration is required. Reloading the browser or leaving
-and re-entering a table loads the latest hand rather than restoring an old review.
+Hands advance automatically: the final trick stays visible for two seconds,
+then the completed-hand summary appears for two seconds before every seated
+player joins the next hand. Passed-out hands show the summary for two seconds.
+If advancing fails, the summary offers a retry button. Camera/audio stay mounted.
+The right sidebar defaults to Current Hand when entering a new hand. Last Hand
+keeps the previous completed result, original cards, and double-dummy action
+available; History contains the match results and full-history link.
+Individual IMP and net-point results follow the viewer's team: positive means
+that team gains. Team A/Team B match totals and stored results remain unchanged.
+This update requires no additional SQL after permanent-board migration 020.
 
 
 ### Safari camera recovery
