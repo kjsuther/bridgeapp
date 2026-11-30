@@ -20,7 +20,7 @@ it('never treats a completed hand as a turn to act', () => {
 
 it('attributes dummy card-play time to the declarer, not the dummy', () => {
   for (const declarer of ['N', 'E', 'S', 'W'] as Seat[]) {
-    const c: Contract = { level: 3, strain: 'N', declarer, doubled: 0, tricksMade: 0 };
+    const c: Contract = { level: 3, strain: 'NT', declarer, doubled: 0, tricksMade: 0 };
     const dummy = dummySeat(declarer);
     expect(actingSeat('playing', dummy, c)).toBe(declarer);
   }
@@ -28,7 +28,7 @@ it('attributes dummy card-play time to the declarer, not the dummy', () => {
 
 it('attributes card-play time to the actual player when they are not the dummy', () => {
   for (const declarer of ['N', 'E', 'S', 'W'] as Seat[]) {
-    const c: Contract = { level: 3, strain: 'N', declarer, doubled: 0, tricksMade: 0 };
+    const c: Contract = { level: 3, strain: 'NT', declarer, doubled: 0, tricksMade: 0 };
     const dummy = dummySeat(declarer);
     for (const seat of ['N', 'E', 'S', 'W'] as Seat[]) {
       if (seat === dummy) continue;

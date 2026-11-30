@@ -9,12 +9,13 @@ import { ScorePanel, NextHandButton } from '@/components/ScorePanel';
 import { useCardPlayAnimation } from '@/hooks/useCardPlayAnimation';
 import { useTablePresence } from '@/hooks/usePresence';
 import { sortHand, dummySeat, isVulnerable } from '@/context/GameContext';
-import type { Card, Seat, Suit, UndoRequest, Bid, AuctionEntry } from '@/types/bridge';
+import type { Card, Seat, Suit, UndoRequest, Bid, AuctionEntry, Phase } from '@/types/bridge';
 import { SEATS, SUIT_SYMBOLS, STRAIN_SYMBOLS, sideOfSeat } from '@/types/bridge';
 import { getLegalCards } from '@/lib/play';
 import { highCardPoints } from '@/lib/dealing';
 import { formatDuration, actingSeat } from '@/lib/turn';
 import { ProfileSettings } from '@/components/ProfileSettings';
+import { CameraSettings } from '@/components/CameraSettings';
 import { INITIAL_ORIGINAL_HANDS } from '@/lib/matchSchedule';
 import {
   Mic, MicOff, Video, VideoOff, Volume2, VolumeX, ArrowLeft, Undo2, Check, X, UserRound, Settings, History as HistoryIcon, BookOpen, PauseCircle,
@@ -97,14 +98,15 @@ export function GameTable({ tableId, onLeave, onShowHistory }: GameTableProps) {
     playState, phase, passedOut, isMyTurn, currentSeat,
     legalCards, playCard, requestUndo, requestBidUndo, bidUndoRequest, respondUndo, error, loading,
     handRole,
-    handNumber, currentHandId, replayOfHandNumber, matchState,
-    turnTimes, turnStartedAt, gameTurnTimes, timerPaused,
+    handNumber, replayOfHandNumber, matchState,
+    turnTimes, turnStartedAt, timerPaused,
   } = game;
 
   const myUserId = profile?.id ?? '';
   const {
     localStream, peerStreams, videoEnabled, audioEnabled, outputEnabled,
     toggleVideo, toggleAudio, toggleOutput, error: webrtcError,
+    cameras, selectedCameraId, cameraReady, cameraSwitching, cameraError, selectCamera, refreshCameras,
   } = useWebRTC({ tableId, userId: myUserId, enabled: true });
   const { ref: tableAreaRef, attach: attachTableArea, width: availW, height: availH } = useContainerSize();
   const presentUserIds = useTablePresence(tableId, myUserId);
@@ -535,6 +537,9 @@ export function GameTable({ tableId, onLeave, onShowHistory }: GameTableProps) {
                       <X className="h-4 w-4" />
                     </button>
                   </div>
+                  <CameraSettings cameras={cameras} selectedCameraId={selectedCameraId} cameraReady={cameraReady}
+                    cameraSwitching={cameraSwitching} cameraError={cameraError} selectCamera={selectCamera}
+                    refreshCameras={refreshCameras} activeCameraLabel={localStream?.getVideoTracks()[0]?.label} />
                   <p className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">Your display</p>
                   <label className="flex items-center justify-between text-sm text-slate-300 py-2 cursor-pointer">
                     Animated card play
@@ -616,6 +621,9 @@ export function GameTable({ tableId, onLeave, onShowHistory }: GameTableProps) {
           {webrtcError}
         </div>
       )}
+      {cameraError && <div role="status" className="border-b border-amber-700/30 bg-amber-900/30 px-4 py-2 text-center text-xs text-amber-200">
+        {cameraError} <button onClick={() => setAnimToggleOpen(true)} className="ml-2 font-semibold underline">Camera settings</button>
+      </div>}
 
       {timerPaused && (phase === 'bidding' || phase === 'playing') && (
         <div className="bg-sky-900/40 border-b border-sky-700/30 px-4 py-1.5 text-xs text-sky-300 text-center flex items-center justify-center gap-1.5">

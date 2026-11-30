@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import { cameraConstraints, cameraFailure, rememberCamera, savedCameraId } from '@/lib/cameraDevices';
 
 export interface PeerVideo {
   userId: string;
@@ -64,6 +65,23 @@ export function useWebRTC({ tableId, userId, enabled }: UseWebRTCOptions) {
   const [outputEnabled, setOutputEnabled] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<'connecting' | 'connected' | 'error'>('connecting');
+  const [cameras, setCameras] = useState<MediaDeviceInfo[]>([]);
+  const [selectedCameraId, setSelectedCameraId] = useState(savedCameraId);
+  const [cameraSwitching, setCameraSwitching] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [captureGeneration, setCaptureGeneration] = useState(0);
+  const selectedCameraRef = useRef(selectedCameraId);
+  const cameraRequestRef = useRef(0);
+  const switchingRef = useRef(false);
+  const videoWantedRef = useRef(true);
+
+  const refreshCameras = useCallback(async () => {
+    try {
+      if (!navigator.mediaDevices?.enumerateDevices) return;
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      setCameras(devices.filter(device => device.kind === 'videoinput'));
+    } catch { setCameraError('Could not list cameras. Check browser camera permissions and try refreshing the list.'); }
+  }, []);
 
   const peersRef = useRef<Map<string, PeerEntry>>(new Map());
   const localStreamRef = useRef<MediaStream | null>(null);
@@ -78,19 +96,28 @@ export function useWebRTC({ tableId, userId, enabled }: UseWebRTCOptions) {
         return false;
       }
       localStreamRef.current = stream;
+      const video = stream.getVideoTracks()[0];
+      if (video) {
+        video.enabled = videoWantedRef.current;
+        setVideoEnabled(video.enabled);
+        setCameraError(null);
+      }
       setLocalStream(stream);
       setStatus('connected');
+      void refreshCameras();
       return true;
     };
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: 320, height: 240, frameRate: { ideal: 15, max: 20 } },
+        video: cameraConstraints(selectedCameraRef.current),
         audio: SPEECH_AUDIO_CONSTRAINTS,
       });
       accept(stream);
       return stream;
-    } catch {
+    } catch (cameraIssue) {
       if (isCancelled()) return new MediaStream();
+      setCameraError(cameraFailure(cameraIssue));
+      setVideoEnabled(false);
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
           video: false,
@@ -103,12 +130,87 @@ export function useWebRTC({ tableId, userId, enabled }: UseWebRTCOptions) {
         if (!accept(stream)) return stream;
         setVideoEnabled(false);
         setAudioEnabled(false);
-        setError('Camera and microphone access denied. You can still watch and listen.');
+        setCameraError('Camera and microphone access denied. Check browser permissions. You can still watch and listen.');
         setStatus('connected');
         return stream;
       }
     }
-  }, []);
+  }, [refreshCameras]);
+
+  const selectCamera = useCallback(async (deviceId: string) => {
+    const previous = localStreamRef.current;
+    if (switchingRef.current) return;
+    if (!previous) {
+      // A linked phone may leave the first capture waiting indefinitely. Let
+      // the player choose a webcam now instead of waiting for that request.
+      selectedCameraRef.current = deviceId;
+      setSelectedCameraId(deviceId);
+      rememberCamera(deviceId);
+      setCaptureGeneration(generation => generation + 1);
+      return;
+    }
+    switchingRef.current = true;
+    setCameraSwitching(true);
+    setCameraError(null);
+    const request = ++cameraRequestRef.current;
+    const oldVideo = previous.getVideoTracks()[0];
+    let captured: MediaStream | null = null;
+    let next: MediaStream | null = null;
+    try {
+      captured = await navigator.mediaDevices.getUserMedia({ video: cameraConstraints(deviceId), audio: false });
+      const track = captured.getVideoTracks()[0];
+      if (!track) throw new Error('No video track');
+      if (request !== cameraRequestRef.current || localStreamRef.current !== previous) {
+        captured.getTracks().forEach(item => item.stop());
+        return;
+      }
+      track.enabled = videoWantedRef.current;
+      next = new MediaStream([...previous.getAudioTracks(), track]);
+      // New peers joining during replacement must also receive the new camera.
+      localStreamRef.current = next;
+      const replacements = await Promise.allSettled([...peersRef.current.values()].map(async ({ pc }) => {
+        if (pc.signalingState === 'closed') return;
+        const sender = pc.getSenders().find(item => item.track?.kind === 'video');
+        if (sender) await sender.replaceTrack(track);
+        else pc.addTrack(track, next!); // Recover a session that began audio-only.
+      }));
+      const failed = replacements.find(result => result.status === 'rejected');
+      if (failed?.status === 'rejected') throw failed.reason;
+      if (request !== cameraRequestRef.current || localStreamRef.current !== next) {
+        captured.getTracks().forEach(item => item.stop());
+        oldVideo?.stop();
+        return;
+      }
+      setLocalStream(next);
+      setVideoEnabled(track.enabled);
+      selectedCameraRef.current = deviceId;
+      setSelectedCameraId(deviceId);
+      rememberCamera(deviceId);
+      oldVideo?.stop();
+      void refreshCameras();
+    } catch (issue) {
+      if (request === cameraRequestRef.current) {
+        if (next && localStreamRef.current === next) {
+          localStreamRef.current = previous;
+          // A failed replacement on one peer must not leave others on a stopped track.
+          await Promise.allSettled([...peersRef.current.values()].map(async ({ pc }) => {
+            const sender = pc.getSenders().find(item => item.track === captured?.getVideoTracks()[0]);
+            if (sender) {
+              if (oldVideo) await sender.replaceTrack(oldVideo);
+              else pc.removeTrack(sender);
+            }
+          }));
+        }
+        setCameraError(cameraFailure(issue));
+      } else oldVideo?.stop();
+      captured?.getTracks().forEach(item => item.stop());
+    } finally {
+      if (request === cameraRequestRef.current) {
+        switchingRef.current = false;
+        setCameraSwitching(false);
+      }
+    }
+  }, [refreshCameras]);
 
   const flushPendingCandidates = useCallback((entry: PeerEntry) => {
     if (entry.remoteDescriptionSet && entry.pendingCandidates.length > 0) {
@@ -288,6 +390,7 @@ export function useWebRTC({ tableId, userId, enabled }: UseWebRTCOptions) {
     if (!enabled || !tableId || !userId) return;
 
     let cancelled = false;
+    const cameraRequests = cameraRequestRef;
     let helloTimer: ReturnType<typeof setInterval> | undefined;
     const presenceSessions = new Map<string, string>();
     const sessionId = crypto.randomUUID();
@@ -362,6 +465,9 @@ export function useWebRTC({ tableId, userId, enabled }: UseWebRTCOptions) {
 
     return () => {
       cancelled = true;
+      cameraRequests.current++;
+      switchingRef.current = false;
+      setCameraSwitching(false);
       clearInterval(helloTimer);
       peers.forEach((entry) => {
         entry.pc.close();
@@ -380,7 +486,27 @@ export function useWebRTC({ tableId, userId, enabled }: UseWebRTCOptions) {
         channelRef.current = null;
       }
     };
-  }, [enabled, tableId, userId, getLocalStream, createPeer, handleMessage, announcePresence]);
+  }, [enabled, tableId, userId, captureGeneration, getLocalStream, createPeer, handleMessage, announcePresence]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    void refreshCameras();
+    const changed = () => { void refreshCameras(); };
+    navigator.mediaDevices?.addEventListener?.('devicechange', changed);
+    return () => navigator.mediaDevices?.removeEventListener?.('devicechange', changed);
+  }, [enabled, refreshCameras]);
+
+  useEffect(() => {
+    const track = localStream?.getVideoTracks()[0];
+    if (!track) return;
+    const ended = () => {
+      setVideoEnabled(false);
+      setCameraError('The camera disconnected. Choose another camera or retry it in Table Settings.');
+      void refreshCameras();
+    };
+    track.addEventListener?.('ended', ended);
+    return () => track.removeEventListener?.('ended', ended);
+  }, [localStream, refreshCameras]);
 
   const toggleVideo = useCallback(() => {
     const stream = localStreamRef.current;
@@ -388,6 +514,7 @@ export function useWebRTC({ tableId, userId, enabled }: UseWebRTCOptions) {
     const videoTrack = stream.getVideoTracks()[0];
     if (videoTrack) {
       videoTrack.enabled = !videoTrack.enabled;
+      videoWantedRef.current = videoTrack.enabled;
       setVideoEnabled(videoTrack.enabled);
     }
   }, []);
@@ -417,5 +544,12 @@ export function useWebRTC({ tableId, userId, enabled }: UseWebRTCOptions) {
     toggleOutput,
     error,
     status,
+    cameras,
+    selectedCameraId,
+    cameraSwitching,
+    cameraReady: !!localStream,
+    cameraError,
+    selectCamera,
+    refreshCameras,
   };
 }
