@@ -61,7 +61,7 @@ interface GameContextValue {
   requestBidUndo: () => Promise<void>;
   bidUndoRequest: UndoRequest | null;
   respondUndo: (accept: boolean) => Promise<void>;
-  startNewHand: () => Promise<void>;
+  startNewHand: () => Promise<boolean>;
   handRole: HandRole;
   replayOfHandNumber: number | null;
   currentBoardNumber: number | null;
@@ -983,15 +983,16 @@ export function GameProvider({ tableId, gameId: initialGameId, children }: {
   }, [mySeat, currentHandId, playState, contract, bidUndoRequest, auction, phase, updateHand]);
 
   const startNewHand = useCallback(async () => {
-    if (!mySeat || !currentHandId || advancingRef.current || (phase !== 'scoring' && phase !== 'finished')) return;
+    if (!mySeat || !currentHandId || advancingRef.current || (phase !== 'scoring' && phase !== 'finished')) return false;
     advancingRef.current = true;
     setNextHandBusy(true);
     releasedHandRef.current = currentHandId;
     try {
       const { data: latest, error: latestError } = await supabase.from('hands')
-        .select('id, hand_number').eq('game_id', gameId)
+        .select('id, hand_number, phase').eq('game_id', gameId)
         .order('hand_number', { ascending: false }).limit(1).maybeSingle();
       if (latestError) throw latestError;
+      if (latest?.id === currentHandId && !['scoring', 'finished'].includes(latest.phase)) throw new Error('Final result is still saving');
       if (!latest || latest.hand_number <= handNumber) {
         const nextHand = handNumber + 1;
         const created = await createNewHand(nextHand);
@@ -1001,8 +1002,10 @@ export function GameProvider({ tableId, gameId: initialGameId, children }: {
         }
       }
       await loadGameState();
+      return loadedHandRef.current?.id !== currentHandId;
     } catch {
       setError('Could not join the next hand. Please try again. Your completed hand is still available.');
+      return false;
     } finally {
       if (loadedHandRef.current?.id === currentHandId) releasedHandRef.current = null;
       advancingRef.current = false;

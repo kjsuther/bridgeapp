@@ -20,3 +20,8 @@ it('keeps awaiting boards visible without presenting an unplayed replay as a sco
   expect(html).toContain('Not scored');expect(html).not.toContain('0 IMP');
   expect(html).toContain('disabled=');
 });
+
+it('shows signed individual IMPs and raw points for Team B in history',()=>{
+  const html=renderToStaticMarkup(<HistoryBoardCard board={{...board,imps:4,netPoints:160,viewerTeam:'B'}} onCompare={()=>{}} />);
+  expect(html).toContain('Team B -4 IMP');expect(html).toContain('Team B: -160 pts');
+});

@@ -1,3 +1,5 @@
+import { TeamImpResult } from './TeamImpResult';
+import { teamForSeat, teamPoints, type Team } from '@/lib/teamPerspective';
 import { BoardIdentity } from './BoardIdentity';
 import { useGame } from '@/context/GameContext';
 import { ArrowRight, Scale, Timer, Microscope, ChevronDown, ChevronRight } from 'lucide-react';
@@ -8,14 +10,16 @@ import type { Seat, Contract, Vulnerability, CompletedBoardInfo } from '@/types/
 import { SEATS, sideOfSeat, SUIT_SYMBOLS } from '@/types/bridge';
 import { useState } from 'react';
 
-export function ScorePanel({ showMatch = true }: { showMatch?: boolean } = {}) {
+export function ScorePanel({ showMatch = true, view = 'all', revealResult = true }: { showMatch?: boolean; view?: 'all' | 'current' | 'history'; revealResult?: boolean } = {}) {
   const {
     lastScore, phase, contract, vulnerability, handRole,
     matchState, matchPointDifference, boardPointDifference,
     turnTimes, gameTurnTimes, replayOfHandNumber, currentBoardNumber, originalHandNumber, replayHandNumber, lastCompletedBoard,
-    lastCompletedHandId, currentHandId,
+    lastCompletedHandId, currentHandId, mySeat,
   } = useGame();
 
+  const team = teamForSeat(mySeat);
+  const showCurrent = view !== 'history';
   const handComplete = phase === 'scoring' || phase === 'finished';
   const resultHandId = handComplete ? currentHandId : lastCompletedHandId;
   const resultIdentity = handComplete ? { boardNumber: currentBoardNumber, originalHandNumber, replayHandNumber } : lastCompletedBoard;
@@ -24,7 +28,7 @@ export function ScorePanel({ showMatch = true }: { showMatch?: boolean } = {}) {
   return (
     <div className="space-y-3">
       {/* Current Hand section */}
-      <div className="bg-slate-800/70 backdrop-blur rounded-xl border border-slate-700/50 p-4 space-y-2">
+      {showCurrent && <div className="bg-slate-800/70 backdrop-blur rounded-xl border border-slate-700/50 p-4 space-y-2">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <h3 className="text-white font-medium text-sm">Current Hand</h3>
           <div className="flex flex-wrap items-center gap-2">
@@ -42,10 +46,10 @@ export function ScorePanel({ showMatch = true }: { showMatch?: boolean } = {}) {
             <span className="text-amber-300">Replay of hand {replayOfHandNumber}</span>
           )}
         </div>
-      </div>
+      </div>}
 
-      {/* Last Completed Hand section — visible during all phases, not just scoring */}
-      {lastScore && resultHandId && (
+      {/* Completed result section — visible during all phases, not just scoring */}
+      {showCurrent && revealResult && lastScore && resultHandId && (
         <div className="bg-slate-800/70 backdrop-blur rounded-xl border border-slate-700/50 p-4 space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-white font-medium text-sm">Completed Hand</h3>
@@ -105,7 +109,7 @@ export function ScorePanel({ showMatch = true }: { showMatch?: boolean } = {}) {
       )}
 
       {/* Match Total section */}
-      {showMatch && (
+      {showMatch && view !== 'current' && (
         <div className="bg-slate-800/70 backdrop-blur rounded-xl border border-amber-700/30 p-4 space-y-2">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-1.5">
@@ -123,12 +127,12 @@ export function ScorePanel({ showMatch = true }: { showMatch?: boolean } = {}) {
           <p className="text-xs text-slate-400">Raw point diff: {matchPointDifference == null ? 'Loading…' : `A ${signed(matchPointDifference)} / B ${signed(-matchPointDifference)}`}</p>
 
           {matchState.completedBoards.length > 0 && (
-            <CompletedBoardsList boards={matchState.completedBoards} />
+            <CompletedBoardsList boards={matchState.completedBoards} team={team} />
           )}
         </div>
       )}
 
-      {handComplete && (
+      {showCurrent && revealResult && handComplete && (
         <TurnTimerSummary turnTimes={turnTimes} gameTurnTimes={gameTurnTimes} />
       )}
     </div>
@@ -178,7 +182,7 @@ function TurnTimerSummary({ turnTimes, gameTurnTimes }: { turnTimes: Record<Seat
   );
 }
 
-function CompletedBoardsList({ boards }: { boards: CompletedBoardInfo[] }) {
+export function CompletedBoardsList({ boards, team = null }: { boards: CompletedBoardInfo[]; team?: Team | null }) {
   const [expanded, setExpanded] = useState(false);
   const sorted = [...boards].sort((a, b) => b.boardNumber - a.boardNumber);
   const visible = expanded ? sorted : sorted.slice(0, 3);
@@ -199,7 +203,7 @@ function CompletedBoardsList({ boards }: { boards: CompletedBoardInfo[] }) {
             <div className="flex items-center justify-between mb-1.5">
               <span className="text-slate-300 font-medium"><BoardIdentity {...board} /></span>
               <span className={`font-bold tabular-nums ${board.imps > 0 ? 'text-emerald-400' : board.imps < 0 ? 'text-blue-400' : 'text-slate-400'}`}>
-                {signed(board.imps)} IMP
+                <TeamImpResult imps={board.imps} team={team} />
               </span>
             </div>
             <div className="grid grid-cols-2 gap-2">
@@ -235,7 +239,7 @@ function CompletedBoardsList({ boards }: { boards: CompletedBoardInfo[] }) {
               </div>
             </div>
             <div className="mt-1 flex items-center justify-between">
-              <span className="text-slate-500">Net pts: <span className="text-amber-200">{signed(board.netPoints)}</span></span>
+              <span className="text-slate-500">Net pts: <span className="text-amber-200">{teamPoints(board.netPoints, team)}</span></span>
               <div className="flex gap-1.5">
                 <button
                   onClick={() => openDoubleDummyWindow(board.originalHandId)}
