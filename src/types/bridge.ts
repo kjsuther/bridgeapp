@@ -54,19 +54,25 @@ export interface HandScore {
 
 export type HandRole = 'original' | 'replay';
 
-export interface ImpResult {
+export interface CompletedBoardInfo {
+  boardNumber: number;
+  originalHandNumber: number;
+  replayHandNumber: number;
   originalHandId: string;
-  replayHandId: string | null;
-  netPoints: number;
+  replayHandId: string;
+  originalContract: Contract | null;
+  replayContract: Contract | null;
+  originalMade: boolean | null;
+  replayMade: boolean | null;
   imps: number;
-  teamAIsNS: boolean;
+  netPoints: number;
 }
 
 export interface MatchState {
   totalImpsA: number;
   totalImpsB: number;
   boardNumber: number;
-  completedBoards: ImpResult[];
+  completedBoards: CompletedBoardInfo[];
 }
 
 export interface RubberState {

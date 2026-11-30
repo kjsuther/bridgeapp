@@ -1,10 +1,11 @@
 import { useGame } from '@/context/GameContext';
-import { ArrowRight, Scale, Timer, Microscope } from 'lucide-react';
+import { ArrowRight, Scale, Timer, Microscope, ChevronDown, ChevronRight } from 'lucide-react';
 import { rawScoreForNS } from '@/lib/impScoring';
 import { formatDuration } from '@/lib/turn';
 import { openDoubleDummyWindow } from '@/lib/historyWindow';
-import type { Seat, Contract, Vulnerability } from '@/types/bridge';
+import type { Seat, Contract, Vulnerability, CompletedBoardInfo } from '@/types/bridge';
 import { SEATS, sideOfSeat, SUIT_SYMBOLS } from '@/types/bridge';
+import { useState } from 'react';
 
 export function ScorePanel({ showMatch = true }: { showMatch?: boolean } = {}) {
   const {
@@ -117,6 +118,10 @@ export function ScorePanel({ showMatch = true }: { showMatch?: boolean } = {}) {
             <span className="text-blue-300">Team B (E-W): <span className="font-bold">{matchState.totalImpsB > 0 ? '+' : ''}{matchState.totalImpsB}</span></span>
           </div>
           <p className="text-xs text-slate-400">Raw point diff: {matchPointDifference == null ? 'Loading…' : `A ${signed(matchPointDifference)} / B ${signed(-matchPointDifference)}`}</p>
+
+          {matchState.completedBoards.length > 0 && (
+            <CompletedBoardsList boards={matchState.completedBoards} />
+          )}
         </div>
       )}
 
@@ -165,6 +170,97 @@ function TurnTimerSummary({ turnTimes, gameTurnTimes }: { turnTimes: Record<Seat
             ))}
           </div>
         </div>
+      )}
+    </div>
+  );
+}
+
+function CompletedBoardsList({ boards }: { boards: CompletedBoardInfo[] }) {
+  const [expanded, setExpanded] = useState(false);
+  const sorted = [...boards].sort((a, b) => b.boardNumber - a.boardNumber);
+  const visible = expanded ? sorted : sorted.slice(0, 3);
+
+  return (
+    <div className="mt-2 border-t border-slate-700/40 pt-2">
+      <button
+        onClick={() => setExpanded(prev => !prev)}
+        className="flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200 transition-colors w-full"
+      >
+        {expanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+        Completed Boards ({boards.length})
+      </button>
+
+      <div className="mt-2 space-y-1.5">
+        {visible.map(board => (
+          <div key={board.boardNumber} className="rounded-lg bg-slate-900/60 border border-slate-700/30 p-2 text-xs">
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="text-slate-300 font-medium">Board {board.boardNumber}</span>
+              <span className={`font-bold tabular-nums ${board.imps > 0 ? 'text-emerald-400' : board.imps < 0 ? 'text-blue-400' : 'text-slate-400'}`}>
+                {signed(board.imps)} IMP
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <p className="text-[9px] uppercase tracking-wide text-slate-500 mb-0.5">Original (H{board.originalHandNumber})</p>
+                <div className="flex items-center gap-1.5">
+                  {board.originalContract ? (
+                    <span className="text-slate-200">{contractLabel(board.originalContract)}</span>
+                  ) : (
+                    <span className="text-slate-500">Passed out</span>
+                  )}
+                  {board.originalMade !== null && board.originalContract && (
+                    <span className={board.originalMade ? 'text-emerald-400' : 'text-red-400'}>
+                      {board.originalMade ? 'Made' : `Down ${6 + board.originalContract.level - board.originalContract.tricksMade}`}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div>
+                <p className="text-[9px] uppercase tracking-wide text-slate-500 mb-0.5">Replay (H{board.replayHandNumber})</p>
+                <div className="flex items-center gap-1.5">
+                  {board.replayContract ? (
+                    <span className="text-slate-200">{contractLabel(board.replayContract)}</span>
+                  ) : (
+                    <span className="text-slate-500">Passed out</span>
+                  )}
+                  {board.replayMade !== null && board.replayContract && (
+                    <span className={board.replayMade ? 'text-emerald-400' : 'text-red-400'}>
+                      {board.replayMade ? 'Made' : `Down ${6 + board.replayContract.level - board.replayContract.tricksMade}`}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+            <div className="mt-1 flex items-center justify-between">
+              <span className="text-slate-500">Net pts: <span className="text-amber-200">{signed(board.netPoints)}</span></span>
+              <div className="flex gap-1.5">
+                <button
+                  onClick={() => openDoubleDummyWindow(board.originalHandId)}
+                  className="flex items-center gap-1 text-[10px] text-amber-400 hover:text-amber-300 transition-colors"
+                  title="Double-dummy analysis of original hand"
+                >
+                  <Microscope className="w-3 h-3" /> Original
+                </button>
+                <button
+                  onClick={() => openDoubleDummyWindow(board.replayHandId)}
+                  className="flex items-center gap-1 text-[10px] text-amber-400 hover:text-amber-300 transition-colors"
+                  title="Double-dummy analysis of replay hand"
+                >
+                  <Microscope className="w-3 h-3" /> Replay
+                </button>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {boards.length > 3 && !expanded && (
+        <button
+          onClick={() => setExpanded(true)}
+          className="mt-1.5 text-xs text-slate-400 hover:text-slate-200 transition-colors w-full text-center"
+        >
+          Show all {boards.length} boards
+        </button>
       )}
     </div>
   );
