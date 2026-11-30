@@ -1,3 +1,4 @@
+import { BoardIdentity } from './BoardIdentity';
 import { useGame } from '@/context/GameContext';
 import { useWebRTC } from '@/hooks/useWebRTC';
 import { useAuth } from '@/context/AuthContext';
@@ -98,7 +99,7 @@ export function GameTable({ tableId, onLeave, onShowHistory }: GameTableProps) {
     playState, phase, passedOut, isMyTurn, currentSeat,
     legalCards, playCard, requestUndo, requestBidUndo, bidUndoRequest, respondUndo, error, loading,
     handRole,
-    handNumber, replayOfHandNumber, matchState,
+    handNumber, replayOfHandNumber, currentBoardNumber, originalHandNumber, replayHandNumber,
     turnTimes, turnStartedAt, timerPaused,
   } = game;
 
@@ -468,11 +469,11 @@ export function GameTable({ tableId, onLeave, onShowHistory }: GameTableProps) {
           Leave Table
         </button>
 
-        <div className="flex items-center gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-3 text-xs">
           {phase === 'bidding' && currentSeat && <span role="status" aria-live="polite" className="rounded-lg bg-amber-500/20 px-3 py-1 font-semibold text-amber-200">
             {isMyTurn ? 'Your turn to bid' : `${seatToName[currentSeat] || currentSeat} (${currentSeat}) to bid`}
           </span>}
-          <span className="text-slate-400">Board <span className="text-white font-medium">{matchState.boardNumber}</span></span>
+          <BoardIdentity boardNumber={currentBoardNumber} originalHandNumber={originalHandNumber} replayHandNumber={replayHandNumber} />
           <span className="text-slate-400">Hand <span className="text-white font-medium">{handNumber}</span></span>
           <span className="text-slate-400">Dealer: <span className="text-white font-medium">{dealer}</span></span>
           <span className="text-slate-400">Vul: <span className="text-white font-medium">{vulText}</span></span>

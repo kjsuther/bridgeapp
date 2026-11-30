@@ -12,7 +12,7 @@ const deal = Object.fromEntries(['N', 'E', 'S', 'W'].map((seat, index) => [seat,
 function setup(phase: Phase) {
   context.value = {
     handNumber: 3, deal, phase, contract: null, players: [], mySeat: 'S',
-    matchState: { boardNumber: 0, totalImpsA: 0, totalImpsB: 0 }, handRole: 'original',
+    matchState: { completedComparisons: 0, totalImpsA: 0, totalImpsB: 0 }, handRole: 'original',
     turnTimes: { N: 0, E: 0, S: 0, W: 0 }, turnStartedAt: null,
   };
 }

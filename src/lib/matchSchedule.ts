@@ -7,6 +7,7 @@ export const INITIAL_ORIGINAL_HANDS = 8;
 export interface ScheduledHand {
   id: string;
   hand_number: number;
+  board_number?: number;
   hand_role: HandRole;
   phase: Phase;
   original_hand_id: string | null;
@@ -17,7 +18,7 @@ export interface HandSchedule {
   role: HandRole;
   originalHandNumber: number | null;
   originalHandId: string | null;
-  boardNumber: number;
+  boardNumber: number | null;
   dealer: Seat;
 }
 
@@ -36,7 +37,8 @@ export function scheduleHand(handNumber: number, history: ScheduledHand[]): Hand
     role: original ? 'replay' : 'original',
     originalHandNumber: original?.hand_number ?? null,
     originalHandId: original?.id ?? null,
-    boardNumber: original?.hand_number ?? handNumber,
+    // New board numbers are allocated transactionally by the database.
+    boardNumber: original?.board_number ?? null,
     dealer,
   };
 }

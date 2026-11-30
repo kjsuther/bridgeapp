@@ -59,3 +59,10 @@ it('excludes incomplete, already reserved, and future originals without mutating
   expect(scheduleHand(9, history)).toMatchObject({ originalHandNumber: 4, dealer: 'N' });
   expect(JSON.stringify(history)).toBe(snapshot);
 });
+
+
+it('uses the stored board number for replay and leaves new board allocation to the database', () => {
+  const history = [{ ...original(24, 'E'), board_number: 18 }, { ...original(28, 'E'), board_number: 21 }];
+  expect(scheduleHand(29, history)).toMatchObject({ role: 'replay', originalHandNumber: 24, boardNumber: 18 });
+  expect(scheduleHand(1, [])).toMatchObject({ role: 'original', boardNumber: null });
+});

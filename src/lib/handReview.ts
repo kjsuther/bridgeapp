@@ -33,7 +33,7 @@ export async function loadSeatNames(tableId: string): Promise<SeatNames> {
 export async function loadHandDetail(handId: string): Promise<(HandDetail & { tableId: string }) | null> {
   const { data: hand, error } = await supabase
     .from('hands')
-    .select('id, game_id, phase, dealer, vulnerability, auction, contract, score, play_state')
+    .select('id, game_id, board_number, hand_number, hand_role, original_hand_id, phase, dealer, vulnerability, auction, contract, score, play_state')
     .eq('id', handId)
     .maybeSingle();
 
@@ -53,7 +53,15 @@ export async function loadHandDetail(handId: string): Promise<(HandDetail & { ta
     cardMap[row.seat as Seat] = row.cards as string[];
   }
 
+  const { data: related } = await supabase.from('hands')
+    .select('id, hand_number, hand_role, original_hand_id').eq('game_id', hand.game_id)
+    .eq('board_number', hand.board_number);
+  const original = related?.find(row => row.hand_role === 'original');
+  const replay = related?.find(row => row.hand_role === 'replay');
   return {
+    boardNumber: hand.board_number ?? null,
+    originalHandNumber: original?.hand_number ?? (hand.hand_role === 'original' ? hand.hand_number : null),
+    replayHandNumber: hand.hand_role === 'replay' ? hand.hand_number : replay?.hand_number ?? null,
     handId: hand.id,
     tableId: game.table_id,
     deal: jsonToDeal(cardMap),

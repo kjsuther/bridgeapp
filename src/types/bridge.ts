@@ -71,7 +71,7 @@ export interface CompletedBoardInfo {
 export interface MatchState {
   totalImpsA: number;
   totalImpsB: number;
-  boardNumber: number;
+  completedComparisons: number;
   completedBoards: CompletedBoardInfo[];
 }
 

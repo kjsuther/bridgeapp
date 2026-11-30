@@ -64,6 +64,10 @@ interface GameContextValue {
   startNewHand: () => Promise<void>;
   handRole: HandRole;
   replayOfHandNumber: number | null;
+  currentBoardNumber: number | null;
+  originalHandNumber: number | null;
+  replayHandNumber: number | null;
+  lastCompletedBoard: { boardNumber: number | null; originalHandNumber: number | null; replayHandNumber: number | null } | null;
   matchState: MatchState;
   newHandsBeforeReplay: number;
   replaysStarted: boolean;
@@ -106,12 +110,15 @@ export function GameProvider({ tableId, gameId: initialGameId, children }: {
   const [matchPointDifference, setMatchPointDifference] = useState<number | null>(null);
   const [boardPointDifference, setBoardPointDifference] = useState<number | null>(null);
   const [bidUndoRequest, setBidUndoRequest] = useState<UndoRequest | null>(null);
+  const [currentReplayHandNumber, setCurrentReplayHandNumber] = useState<number | null>(null);
+  const [currentBoardNumber, setCurrentBoardNumber] = useState<number | null>(null);
+  const [lastCompletedBoard, setLastCompletedBoard] = useState<GameContextValue['lastCompletedBoard']>(null);
   const [handRole, setHandRole] = useState<HandRole>('original');
   const [replayOfHandNumber, setReplayOfHandNumber] = useState<number | null>(null);
   const [matchState, setMatchState] = useState<MatchState>({
     totalImpsA: 0,
     totalImpsB: 0,
-    boardNumber: 0,
+    completedComparisons: 0,
     completedBoards: [],
   });
   const [newHandsBeforeReplay, setNewHandsBeforeReplay] = useState(10);
@@ -236,8 +243,8 @@ export function GameProvider({ tableId, gameId: initialGameId, children }: {
         .eq('game_id', gameId)
         .eq('hand_role', 'replay')
         .limit(1),
-      supabase.from('hands').select('id, contract, score, phase, imp_result, hand_number, hand_role, original_hand_id, games!inner(table_id)')
-        .eq('games.table_id', tableId).in('phase', ['scoring', 'finished'])
+      supabase.from('hands').select('id, contract, score, phase, imp_result, board_number, hand_number, hand_role, original_hand_id, games!inner(table_id)')
+        .eq('games.table_id', tableId)
         .order('created_at', { ascending: false }),
       supabase.from('hands').select('turn_times').eq('game_id', gameId),
     ]);
@@ -258,6 +265,13 @@ export function GameProvider({ tableId, gameId: initialGameId, children }: {
       const lastCompleted = completed.find(row => row.contract);
       setLastCompletedHandId(lastCompleted?.id ?? null);
       setLastCompletedHandNumber(lastCompleted?.hand_number ?? null);
+      setLastCompletedBoard(lastCompleted ? {
+        boardNumber: lastCompleted.board_number ?? null,
+        originalHandNumber: lastCompleted.hand_role === 'replay'
+          ? completed.find(row => row.id === lastCompleted.original_hand_id)?.hand_number ?? null : lastCompleted.hand_number,
+        replayHandNumber: lastCompleted.hand_role === 'replay' ? lastCompleted.hand_number
+          : completedResult.data.find(row => row.original_hand_id === lastCompleted.id)?.hand_number ?? null,
+      } : null);
       setMatchPointDifference(completed.reduce((sum, row) => sum + (Number((row.imp_result as { netPoints?: number } | null)?.netPoints) || 0), 0));
 
       // Build completed board pairs: each replay hand paired with its original.
@@ -271,7 +285,7 @@ export function GameProvider({ tableId, gameId: initialGameId, children }: {
         const origScore = orig.score as HandScore | null;
         const replayScore = row.score as HandScore | null;
         boards.push({
-          boardNumber: 0,
+          boardNumber: orig.board_number,
           originalHandNumber: orig.hand_number as number,
           replayHandNumber: row.hand_number as number,
           originalHandId: orig.id as string,
@@ -284,8 +298,7 @@ export function GameProvider({ tableId, gameId: initialGameId, children }: {
           netPoints: impResult?.netPoints ?? 0,
         });
       }
-      boards.sort((a, b) => a.originalHandNumber - b.originalHandNumber);
-      boards.forEach((b, i) => { b.boardNumber = i + 1; });
+      boards.sort((a, b) => a.boardNumber - b.boardNumber);
       builtBoards = boards;
     }
 
@@ -300,7 +313,7 @@ export function GameProvider({ tableId, gameId: initialGameId, children }: {
       setMatchState({
         totalImpsA: tableData?.match_imps_a ?? 0,
         totalImpsB: tableData?.match_imps_b ?? 0,
-        boardNumber: tableData?.match_board_number ?? 0,
+        completedComparisons: tableData?.match_board_number ?? 0,
         completedBoards: builtBoards,
       });
       setNewHandsBeforeReplay(tableData?.new_hands_before_replay ?? 10);
@@ -311,6 +324,10 @@ export function GameProvider({ tableId, gameId: initialGameId, children }: {
     if (hands && hands.length > 0) {
       let hand = hands[0];
       const previous = loadedHandRef.current;
+      if (previous?.completed && releasedHandRef.current !== previous.id) {
+        setCurrentReplayHandNumber(completedResult.data?.find(row => row.original_hand_id === previous.id)?.hand_number ??
+          (completedResult.data?.find(row => row.id === previous.id)?.hand_role === 'replay' ? previous.number : null));
+      }
       let newerHandWaiting = false;
       if (previous?.completed && hand.hand_number > previous.number && releasedHandRef.current !== previous.id) {
         setNextHandAvailable(true);
@@ -348,6 +365,10 @@ export function GameProvider({ tableId, gameId: initialGameId, children }: {
         visibleDeal[row.seat as Seat] = row.cards as string[];
       }
       setCurrentHandId(hand.id);
+      setHandNumber(hand.hand_number);
+      setCurrentBoardNumber(hand.board_number ?? null);
+      setCurrentReplayHandNumber(hand.hand_role === 'replay' ? hand.hand_number
+        : completedResult.data?.find(row => row.original_hand_id === hand.id)?.hand_number ?? null);
       setBoardPointDifference((hand.imp_result as { netPoints?: number } | null)?.netPoints ?? null);
       setContract((hand.contract as Contract | null) ?? null);
       setPlayState((hand.play_state as PlayState | null) ?? null);
@@ -430,7 +451,7 @@ export function GameProvider({ tableId, gameId: initialGameId, children }: {
   const getHandSchedule = useCallback(async (hNum: number) => {
     const { data: allHands, error: scheduleError } = await supabase
       .from('hands')
-      .select('id, hand_number, hand_role, phase, original_hand_id, dealer, vulnerability')
+      .select('id, hand_number, hand_role, phase, original_hand_id, dealer, vulnerability, board_number')
       .eq('game_id', gameId)
       .order('hand_number', { ascending: true });
     if (scheduleError) throw new Error('Could not check earlier hands. Please try again.');
@@ -706,7 +727,7 @@ export function GameProvider({ tableId, gameId: initialGameId, children }: {
             ...prev,
             totalImpsA: newImpsA,
             totalImpsB: newImpsB,
-            boardNumber: newBoardNum,
+            completedComparisons: newBoardNum,
           }));
         }
       }
@@ -1069,6 +1090,10 @@ export function GameProvider({ tableId, gameId: initialGameId, children }: {
     startNewHand,
     handRole,
     replayOfHandNumber,
+    currentBoardNumber,
+    originalHandNumber: handRole === 'replay' ? replayOfHandNumber : handNumber,
+    replayHandNumber: currentReplayHandNumber,
+    lastCompletedBoard,
     matchState,
     newHandsBeforeReplay,
     replaysStarted,
