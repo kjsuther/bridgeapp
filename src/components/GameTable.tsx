@@ -17,7 +17,7 @@ import { formatDuration, actingSeat } from '@/lib/turn';
 import { ProfileSettings } from '@/components/ProfileSettings';
 import { INITIAL_ORIGINAL_HANDS } from '@/lib/matchSchedule';
 import {
-  Mic, MicOff, Video, VideoOff, Volume2, VolumeX, ArrowLeft, Undo2, Check, X, UserRound, Settings, History as HistoryIcon, BookOpen,
+  Mic, MicOff, Video, VideoOff, Volume2, VolumeX, ArrowLeft, Undo2, Check, X, UserRound, Settings, History as HistoryIcon, BookOpen, PauseCircle,
 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -98,7 +98,7 @@ export function GameTable({ tableId, onLeave, onShowHistory }: GameTableProps) {
     legalCards, playCard, requestUndo, requestBidUndo, bidUndoRequest, respondUndo, error, loading,
     handRole,
     handNumber, currentHandId, replayOfHandNumber, matchState,
-    turnTimes, turnStartedAt, gameTurnTimes,
+    turnTimes, turnStartedAt, gameTurnTimes, timerPaused,
   } = game;
 
   const myUserId = profile?.id ?? '';
@@ -614,6 +614,13 @@ export function GameTable({ tableId, onLeave, onShowHistory }: GameTableProps) {
       {webrtcError && (
         <div className="bg-amber-900/30 border-b border-amber-700/30 px-4 py-1.5 text-xs text-amber-300 text-center">
           {webrtcError}
+        </div>
+      )}
+
+      {timerPaused && (phase === 'bidding' || phase === 'playing') && (
+        <div className="bg-sky-900/40 border-b border-sky-700/30 px-4 py-1.5 text-xs text-sky-300 text-center flex items-center justify-center gap-1.5">
+          <PauseCircle className="w-3.5 h-3.5 shrink-0" />
+          Timer paused — waiting for all 4 players to return ({presentUserIds.size}/4 online)
         </div>
       )}
 

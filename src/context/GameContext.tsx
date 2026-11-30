@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, useCallback, useRef, ty
 import { supabase } from '@/lib/supabase';
 import { createLiveRefresh } from '@/lib/liveRefresh';
 import { useAuth } from '@/context/AuthContext';
+import { useTablePresence } from '@/hooks/usePresence';
 import type {
   Seat, Deal, AuctionEntry, Bid, Contract, PlayState,
   HandScore, Vulnerability, TablePlayer, Card, Phase, Suit, UndoRequest,
@@ -72,6 +73,7 @@ interface GameContextValue {
   turnTimes: Record<Seat, number>;
   turnStartedAt: number | null;
   gameTurnTimes: Record<Seat, number>;
+  timerPaused: boolean;
 }
 
 const GameContext = createContext<GameContextValue | undefined>(undefined);
@@ -118,6 +120,9 @@ export function GameProvider({ tableId, gameId: initialGameId, children }: {
   const [turnTimes, setTurnTimes] = useState<Record<Seat, number>>({ N: 0, E: 0, S: 0, W: 0 });
   const [turnStartedAt, setTurnStartedAt] = useState<number | null>(null);
   const [gameTurnTimes, setGameTurnTimes] = useState<Record<Seat, number>>({ N: 0, E: 0, S: 0, W: 0 });
+  const presentUserIds = useTablePresence(tableId, profile?.id ?? '');
+  const allPlayersPresent = players.length >= 4 && players.every((p) => presentUserIds.has(p.user_id));
+  const timerPaused = !allPlayersPresent;
 
   const loadRequestRef = useRef(0);
   const loadedHandRef = useRef<{ id: string; number: number; version: number; completed: boolean } | null>(null);
@@ -367,6 +372,30 @@ export function GameProvider({ tableId, gameId: initialGameId, children }: {
       void supabase.removeChannel(channel);
     };
   }, [gameId, loadGameState, tableId]);
+
+  // Pause/resume the turn timer based on player presence.
+  // When fewer than 4 players are present, stop the server-side clock so
+  // time isn't charged to anyone. When all 4 return, restart it.
+  const pauseTimerRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (!currentHandId || phase === 'scoring' || phase === 'finished') return;
+    const shouldPause = timerPaused;
+    // Avoid redundant calls: only act on state transitions.
+    if (pauseTimerRef.current === shouldPause) return;
+    pauseTimerRef.current = shouldPause;
+    void supabase.rpc('pause_turn_timer', {
+      p_hand_id: currentHandId,
+      p_pause: shouldPause,
+    }).then(({ error }) => {
+      if (error) {
+        // Revert on failure so we retry next render.
+        pauseTimerRef.current = null;
+        return;
+      }
+      // Optimistically update local state.
+      setTurnStartedAt(shouldPause ? null : Date.now());
+    });
+  }, [currentHandId, phase, timerPaused]);
 
   // Use the recorded dealer history and oldest compatible completed original.
   const getHandSchedule = useCallback(async (hNum: number) => {
@@ -1020,6 +1049,7 @@ export function GameProvider({ tableId, gameId: initialGameId, children }: {
     turnTimes,
     turnStartedAt,
     gameTurnTimes,
+    timerPaused,
  };
 
   return <GameContext.Provider value={value}>{children}</GameContext.Provider>;
